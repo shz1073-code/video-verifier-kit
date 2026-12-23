@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video-verifier-kit"
+version = "0.1.0"
+description = "CPU-first 3-tier video verifier funnel, expected-logit VLM de-saturation, pairwise position-bias audit, and GRPO/DPO reward diagnostics"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [{ name = "SHZ", email = "shz20221041073@gmail.com" }]
+dependencies = [
+    "numpy>=1.24",
+    "opencv-python-headless>=4.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+vvkit = "video_verifier_kit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["video_verifier_kit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
