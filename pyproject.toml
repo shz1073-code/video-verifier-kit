@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-verifier-kit"
-version = "0.1.0"
-description = "CPU-first 3-tier video verifier funnel, expected-logit VLM de-saturation, pairwise position-bias audit, and GRPO/DPO reward diagnostics"
+version = "0.2.0"
+description = "CPU-first 3-tier video verifier funnel, expected-logit VLM de-saturation, GRPO/DPO diagnostics, and closed-form SN-RLOO variance-reduced policy-gradient estimators"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 (2026-12-26)
+- Added `video_verifier_kit.pg_estimators`: closed-form strictly unbiased **Score-Norm Optimal LOO (`sn_rloo_advantages`)**, `rloo_advantages`, `dr_grpo_advantages`, `grpo_advantages`, `naive_gate_decomp_advantages`, `opt_logit_baseline`, and `exact_discrete_pg_audit()`.
+- Documented 5-seed exact full-parameter oracle gradient geometry (`assets/gated_pg_oracle_sn_rloo.png`): `GRPO-StdNorm` 0.575 cosine / `-34.1 pp` minority share collapse, algebraic collapse of naive LOO gate decomposition to RLOO, exact `G=3` vs `G=8` phase transition, and `SN-RLOO` `-33.9%` variance (`G=16`) / `-41.1%` (`p=0.6, G=8`) / `43.92% ± 0.87%` locked test F1 (`-58%` seed SD).
+- Added exact tuple-enumeration regression tests (`tests/test_pg_estimators.py`).
+
 ## 0.1.0 (2026-12-23)
 - Initial open-source release of `video-verifier-kit` (`vvkit`).
 - Added 3-tier CPU-first video verification funnel (`L0` luminance-agnostic physical/cut/HDR gate, `L1` dense Farneback optical-flow temporal dynamics, `L2` label-blind `VideoJudge` protocol).

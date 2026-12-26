@@ -7,6 +7,7 @@
 - Fixing discrete 0..9 VLM rubric score saturation without retraining (`expected_rubric_from_logits` reads softmax expectations from the same forward pass).
 - Auditing whether a pairwise VLM judge suffers from AB/BA position-bias flips (`swap_audit`, `summarize_swap_trials`).
 - Debugging GRPO reward collapse, single-dimension reward dominance, or degraded trajectories leaking positive group advantage under mixed hard gating (`diagnose_grpo_group`).
+- Replacing biased std-normalized GRPO or higher-variance RLOO with a strictly unbiased, zero-extra-backward closed-form Score-Norm Optimal LOO baseline (`sn_rloo_advantages`, `-33.9%` to `-41.1%` gradient variance at `G >= 8`, plus `exact_discrete_pg_audit`).
 - Mining split-isolated hard-negative DPO preference pairs (`mine_dpo_pairs`) or comparing Pointwise-BCE vs. Bradley-Terry Margin calibration (`fit_verifier_calibrator`).
 
 ## Install & Run (Pure CPU)
