@@ -101,6 +101,7 @@ diag = diagnose_grpo_group(
 | `video_verifier_kit.rubric` | Label-blind `VideoJudge` protocol, `expected_rubric_from_logits()`, bidirectional `swap_audit()`, deterministic `MockPixelJudge` |
 | `video_verifier_kit.diagnostics` | Additive `component_scores()`, `diagnose_grpo_group()`, strict `mine`-only `mine_dpo_pairs()` hard-negative miner |
 | `video_verifier_kit.pg_estimators` | Closed-form strictly unbiased **`sn_rloo_advantages`** (Score-Norm Optimal LOO), `rloo_advantages`, `dr_grpo_advantages`, `grpo_advantages`, and `exact_discrete_pg_audit()` |
+| `video_verifier_kit.verifier_risk` | Exact linear-group verifier-gradient error propagation (`linear_group_influence`, `exact_verifier_gradient_risk`), doubly-robust water-filling **`optimal_audit_probs`** (`DR-GradInfluence`), AB/BA log-odds decomposition, Clopper-Pearson UCB, $O(V)$ `score_norm_sq_stable`, and `Gini-CovShrink-SN` helpers |
 | `video_verifier_kit.calibrator` | Pure-NumPy `bce_loss_and_grad`, `bt_margin_loss_and_grad`, strict `mine -> eval` LOSO-CV calibrator, cluster Bootstrap CI & exact McNemar |
 | `video_verifier_kit.stress` | Procedural textured video clips, 5 controlled degradations, pluggable `VideoGenerator` protocol |
 
@@ -128,6 +129,22 @@ adv = sn_rloo_advantages(rewards, probs, actions)
 audit = exact_discrete_pg_audit(probs=[0.7, 0.2, 0.1], action_rewards=[1.0, 0.0, 0.0], group_size=8)
 # -> sn_rloo bias_norm == 0.0, variance reduced -54.4% vs plain RLOO
 ```
+
+## Verifier Gradient Alignment, `DR-GradInfluence` & Covariance-Aware LOO (`v0.3.0`)
+
+Building on `v0.2.0`, `video_verifier_kit.verifier_risk` adds exact verifier-gradient error propagation and covariance-aware LOO shrinkage:
+
+<p align="center">
+  <img src="assets/v6_p3_verifier_grad_and_qwen32l.png" alt="Verifier Gradient Alignment, DR-GradInfluence, and Qwen3.5-4B 32-Layer Probe" width="100%">
+</p>
+
+1. **Identical pairwise ranking (`90.0%`) can still induce divergent policy updates**: on real `Qwen3.5-4B` verifier trajectories (`12` eval sources / `5` rigs), `Full-BCE` (`8/60` above-mean degraded rewards) and `Full-BT-Margin` (`18/60`) match on pairwise win rate (`90.0%`) and Top-1 (`83.3%`), yet `Full-BT-Margin` drops initial expected gradient cosine from **`+0.8164` to `+0.5674`** and cuts coupled 5-seed selector true utility by **`-6.13 pp`** (`49.88%` vs `43.75%`). *Honest control*: `Physical-Only-BCE` (L0+L1 only, zero VLM features in the reward model) reaches `+0.8497` cosine / `49.96%` utility, confirming no incremental VLM benefit on low-level synthetic corruptions.
+2. **Influence-weighted doubly-robust auditing (`DR-GradInfluence`)**: weighting Bernoulli audit probabilities by exact gradient-influence norm times error scale ($\rho_i^* = \mathrm{clip}(c\|A_i\|_2\hat\sigma_i, \rho_{\min}, 1)$) cuts conditional audit-induced gradient MSE by **`-10.7%` to `-19.4%`** vs uniform auditing and **`-13.1%` to `-23.3%`** vs uncertainty-only auditing across 10%–50% expected per-occurrence audit rates (*note: on a repeatedly sampled 72-trajectory finite pool, all three 20%-per-occurrence DR policies audited 71–72/72 unique trajectories and reached similar selector utility ~`62.1–62.3%`, so this demonstrates per-occurrence MSE reduction rather than unique-label savings*).
+3. **Covariance-aware LOO shrinkage & exploratory `Gini-CovShrink-SN`**: exact finite-group variance decomposition (`assets/v6_p1_covshrink_and_seq_oracle.png`) shows that `SN-RLOO`'s small-$G$ regression is driven by doubled shared-sample peer covariance; conditioning train-fitted shrinkage on observable policy Gini impurity (`1 - ||pi||_2^2`) reduces exact full-H1 dev variance across all $G \in \{2,3,4,8,16\}$ (`-19.6%` vs `SN-RLOO` at `G=16`, exploratory post-hoc bin selection).
+
+<p align="center">
+  <img src="assets/v6_p1_covshrink_and_seq_oracle.png" alt="Covariance-Aware LOO Shrinkage and Autoregressive Sequence Oracles" width="100%">
+</p>
 
 ## Related AI Infra Repositories
 
