@@ -102,6 +102,7 @@ diag = diagnose_grpo_group(
 | `video_verifier_kit.diagnostics` | Additive `component_scores()`, `diagnose_grpo_group()`, strict `mine`-only `mine_dpo_pairs()` hard-negative miner |
 | `video_verifier_kit.pg_estimators` | Closed-form strictly unbiased **`sn_rloo_advantages`** (Score-Norm Optimal LOO), `rloo_advantages`, `dr_grpo_advantages`, `grpo_advantages`, and `exact_discrete_pg_audit()` |
 | `video_verifier_kit.verifier_risk` | Exact linear-group verifier-gradient error propagation (`linear_group_influence`, `exact_verifier_gradient_risk`), doubly-robust water-filling **`optimal_audit_probs`** (`DR-GradInfluence`), AB/BA log-odds decomposition, Clopper-Pearson UCB, $O(V)$ `score_norm_sq_stable`, and `Gini-CovShrink-SN` helpers |
+| `video_verifier_kit.streaming_dr` | Fixed-size 1-per-block KKT floored PPS allocator (`pps_block_probs`), strictly unbiased Horvitz-Thompson DR block correction (`dr_block_correction`), exact cross-clip finite-block MSE (`exact_block_dr_mse`), and `UniqueBudgetLedger` |
 | `video_verifier_kit.calibrator` | Pure-NumPy `bce_loss_and_grad`, `bt_margin_loss_and_grad`, strict `mine -> eval` LOSO-CV calibrator, cluster Bootstrap CI & exact McNemar |
 | `video_verifier_kit.stress` | Procedural textured video clips, 5 controlled degradations, pluggable `VideoGenerator` protocol |
 
@@ -145,6 +146,26 @@ Building on `v0.2.0`, `video_verifier_kit.verifier_risk` adds exact verifier-gra
 <p align="center">
   <img src="assets/v6_p1_covshrink_and_seq_oracle.png" alt="Covariance-Aware LOO Shrinkage and Autoregressive Sequence Oracles" width="100%">
 </p>
+
+## Real 2.98M-Param LoRA Gram & Strict Unique-Budget Streaming DR (`v0.4.0`)
+
+`video_verifier_kit.streaming_dr` adds finite-block 1-per-block PPS doubly-robust gradient correction (`pps_block_probs`, `dr_block_correction`, `exact_block_dr_mse`, `UniqueBudgetLedger`), validated on real `Qwen3.5-4B` Rank-8 LoRA and 10-seed streaming experiments:
+
+<p align="center">
+  <img src="assets/v7_lora_rlvr_and_unique_dr.png" alt="V7-2 Exact 2.98M-Param Qwen3.5-4B LoRA Gram Variance and Strict Unique-Budget Streaming DR" width="100%">
+</p>
+
+1. **Prospective `Gini-CovShrink-SN` transfer on real `Qwen3.5-4B` Rank-8 LoRA (`2,981,888` params, exact 6×6 score Gram `|pi^T G pi| <= 8.02e-13`)**: across `192` stratified dev clips spanning 7 unseen rigs, strictly train-fitted `Gini-CovShrink-SN` (fixed v6 edges `[0.05, 0.20, 0.45]`) reduces parameter-space MSE by **`-52.1%` (`G=2`) to `-20.3%` (`G=16`)** vs `SN-Logit` and **`-52.1%` to `-16.0%`** vs `RLOO` with strictly negative rig and video 95% CIs at every `G`, corroborated by live 64-clip online probe cosines (`Global 0.808`, `Gini 0.719` vs `RLOO 0.695`, `SN-RLOO 0.588`).
+2. **Strict unique-label-budget streaming `DR-GradInfluence` (`478/2,394 = 19.97%`, 10 stream seeds, expected-correctness gradient simulation)**: `DR-GradInfluence` cuts exact finite-block Horvitz-Thompson correction MSE by **`-60.47%` vs `DR-Uniform` (`95% CI [56.62%, 63.82%]`)** and **`-57.06%` vs `DR-Uncertainty` (`95% CI [54.74%, 59.38%]`)**, capturing **`84.7%`** of infeasible `Oracle-PPS-floor` (`339.9`) and recovering `+4.26 pp` Macro-F1 over `Cheap-Only` (`24.83% -> 29.09%`), while direct supervised `Budget-Matched-SFT` (`35.27%`) remains superior when full multi-class CE labels are available.
+
+```python
+import numpy as np
+from video_verifier_kit import dr_block_correction, exact_block_dr_mse, pps_block_probs
+
+probs = pps_block_probs(influence_norms * error_scales, floor=0.02)
+g_hat = dr_block_correction(cheap_grads, true_grad_i, chosen_idx=i, propensity=probs[i])
+mse = exact_block_dr_mse(discrepancy_gram, probs)  # sum ||D_i||^2 / p_i - ||sum D_i||^2
+```
 
 ## Related AI Infra Repositories
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-verifier-kit"
-version = "0.3.0"
+version = "0.4.0"
 description = "CPU-first video verifier funnel, expected-logit de-saturation, verifier-gradient error propagation, DR-GradInfluence auditing, and covariance-aware LOO estimators"
 readme = "README.md"
 license = { text = "Apache-2.0" }

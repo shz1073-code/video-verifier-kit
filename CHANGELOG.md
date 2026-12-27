@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (2026-12-27)
+- Added `video_verifier_kit.streaming_dr`: pure-NumPy KKT floored PPS block allocation (`pps_block_probs`), strictly unbiased 1-per-block Horvitz-Thompson DR correction (`dr_block_correction`), exact cross-clip finite-block MSE formula (`exact_block_dr_mse`), and `UniqueBudgetLedger` (with 60k-draw Monte Carlo tests in `tests/test_v7_streaming_dr.py`).
+- Added V7 real `Qwen3.5-4B` 2.98M-parameter Rank-8 LoRA exact 6×6 score Gram & unique-budget streaming DR results (`assets/v7_lora_rlvr_and_unique_dr.png`):
+  - Prospective `Gini-CovShrink-SN` cuts real 2.98M-parameter LoRA gradient MSE by `-52.1%` (`G=2`) to `-20.3%` (`G=16`) vs `SN-Logit` and `-52.1%` to `-16.0%` vs `RLOO` with strictly negative rig and video 95% CIs across all `G in {2,3,4,8,16}`.
+  - Under a strict 478/2,394 (`19.97%`) unique-label streaming budget across 10 independent stream seeds (expected-correctness gradient simulation), `DR-GradInfluence` cuts exact finite-block correction MSE `-60.47%` vs `DR-Uniform` (`CI [56.62%, 63.82%]`) and `-57.06%` vs `DR-Uncertainty` (`CI [54.74%, 59.38%]`), capturing `84.7%` of `Oracle-PPS-floor`.
+
 ## 0.3.0 (2026-12-26)
 - Added `video_verifier_kit.verifier_risk`: exact linear-group verifier-gradient error propagation (`linear_group_influence`, `exact_verifier_gradient_risk`), doubly-robust water-filling **Gradient-Influence Selective Auditing (`optimal_audit_probs`, `dr_correction_variance`, `dr_corrected_rewards`)**, additive AB/BA log-odds decomposition (`ab_ba_log_odds_decomposition`), exact Clopper-Pearson UCBs (`clopper_pearson_upper`), $O(V)$ large-vocab `score_norm_sq_stable`, and exploratory `Gini-CovShrink-SN` helpers (`gini_impurity`, `fit_gini_bin_gammas`, `lookup_gini_gammas`).
 - Documented the real `Qwen3.5-4B` verifier-gradient alignment study (`assets/v6_p3_verifier_grad_and_qwen32l.png`) and exact finite-group LOO covariance decomposition (`assets/v6_p1_covshrink_and_seq_oracle.png`), including full physical-only control and repeated-occurrence budget disclosures.
