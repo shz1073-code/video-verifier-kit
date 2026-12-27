@@ -24,7 +24,8 @@ def test_pps_kkt_floor_and_zero_fallback() -> None:
 def test_exact_block_dr_unbiasedness_and_mse_matches_monte_carlo() -> None:
     rng = np.random.default_rng(20261227)
     cheap = rng.normal(size=(6, 8))
-    true_g = cheap + rng.normal(scale=np.array([0.1, 0.2, 0.5, 1.2, 2.0, 3.0])[:, None], size=(6, 8))
+    scales = np.array([0.1, 0.2, 0.5, 1.2, 2.0, 3.0])[:, None]
+    true_g = cheap + rng.normal(scale=scales, size=(6, 8))
     disc = true_g - cheap
     gram = disc @ disc.T
     scores = np.linalg.norm(disc, axis=1)
