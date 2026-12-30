@@ -8,6 +8,36 @@
 
 `video-verifier-kit` (`vvkit`) is a pure-NumPy verifier calibration, unbiased policy-gradient variance-reduction, and streaming doubly-robust auditing toolkit — with an optional `[video]` extra (`opencv-python-headless`) for CPU-first 3-tier video verification.
 
+## Policy gradients without replacement · v0.7.0
+
+![LoRA gradient error by estimator, reward and group size](assets/v10_wor_gumbel_pg.png)
+
+On 192 Qwen3.5-4B development clips, four iid draws covered only 1.99 distinct
+actions on average. Sampling four distinct actions reduced weighted sparse
+gradient MSE by **79.8% versus shifted iid** and **89.6% versus RLOO**
+with the WOR logit shift.
+
+| Full-parameter MSE at G = 4 | Weighted sparse | Dense ordinal proxy |
+|---|---:|---:|
+| RLOO | 13.735 | 23.165 |
+| OracleGamma-SN | 9.642 | 9.055 |
+| Shifted-Inclusion (iid) | 7.079 | 4.744 |
+| Gumbel-RB (mean ± MC SE) | 3.126 ± 0.022 | 2.674 ± 0.023 |
+| WOR-HT (zero shift) | 1.502 | 2.957 |
+| WOR-HT (logit shift) | **1.428** | **1.286** |
+| WOR-HT (parameter oracle) | 1.312 | 0.896 |
+
+The frozen 2.98M-parameter LoRA Gram gives exact risks except for Gumbel-RB
+(4,096 draws per clip). Exact WOR integration supports K ≤ 12. The logit shift
+needs all rewards. Ranked Gumbel weighting uses sampled rewards and O(G) work
+after sampling. At G = 2, its weighted sparse MSE rose to **51.58** vs **16.29**
+for shifted iid. On this grid Gumbel beat shifted iid only at G = 4 and 5.
+
+The top-G indicators sum to G. A shared threshold cannot make them independent.
+A 100,000-draw check found peak absolute coordinate bias estimates of 167.52
+standard errors for naïve leave-one-out and 1.574 for the ranked correction.
+Run `vvkit wor-demo` and see the [proof and usage guide](docs/WOR_GUMBEL_PG.md).
+
 ## Shifted and tilted Inclusion-PG · v0.6.0
 
 ![Exact gradient MSE by estimator and proposal temperature](assets/v9_generalized_inclusion_pg.png)

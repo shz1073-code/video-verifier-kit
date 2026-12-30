@@ -24,6 +24,7 @@ jobs:
       - name: CLI smoke tests
         run: |
           vvkit inclusion-demo
+          vvkit wor-demo
           vvkit demo --mine 3 --eval 4
 
   pure-numpy-core:
@@ -41,5 +42,7 @@ jobs:
         run: |
           python -c "import importlib.util, video_verifier_kit; assert importlib.util.find_spec('cv2') is None"
           vvkit inclusion-demo
+          vvkit wor-demo
           pytest tests/test_v05_inclusion_pg.py -q
           pytest tests/test_v06_generalized_inclusion_pg.py -q
+          pytest tests/test_v07_wor_pg.py -q

@@ -19,6 +19,38 @@ from video_verifier_kit.inclusion_pg import (
 from video_verifier_kit.physical import check_physical, run_funnel, sample_frames, score_temporal
 from video_verifier_kit.rubric import MockPixelJudge, summarize_swap_trials, swap_audit
 from video_verifier_kit.stress import TAGS, build_synthetic_benchmark
+from video_verifier_kit.wor_pg import (
+    exact_wor_ht_mse,
+    gumbel_topk_rb_weights,
+    gumbel_topk_sample,
+    optimal_wor_shift,
+    wor_inclusion_probs,
+)
+
+
+def run_wor_demo(seed: int = 42, group_size: int = 4) -> dict[str, Any]:
+    """Compare two WOR estimators in a small, fully specified logit problem."""
+    p = np.array([.48, .22, .13, .09, .05, .03])
+    r = np.array([.25, .75, .5, 1., .75, 0.])
+    scores = np.eye(len(p)) - p
+    gram = scores @ scores.T
+    b = optimal_wor_shift(p, r, group_size)
+    q, _ = wor_inclusion_probs(p, group_size)
+    draws = 10000
+    a, t = gumbel_topk_sample(
+        np.broadcast_to(p, (draws, len(p))), group_size, np.random.default_rng(seed),
+    )
+    w = gumbel_topk_rb_weights(p, r[a], a, t)
+    err = np.zeros((draws, len(p)))
+    err[np.arange(draws)[:, None], a] = w
+    err = (err - p * r) @ scores
+    return {
+        'group_size': group_size, 'inclusion': q.tolist(), 'optimal_logit_shift': b,
+        'wor_ht_mse': exact_wor_ht_mse(p, r, gram, group_size),
+        'shifted_wor_ht_mse': exact_wor_ht_mse(p, r, gram, group_size, shift=b),
+        'gumbel_loo_mc_draws': draws, 'gumbel_loo_mc_mse': float((err ** 2).sum(1).mean()),
+        'seed': seed,
+    }
 
 
 def _require_cv2() -> Any:
@@ -230,6 +262,9 @@ def audit_video_file(path: Path, max_frames: int = 16) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog='vvkit')
     sub = parser.add_subparsers(dest='command', required=True)
+    wor = sub.add_parser('wor-demo', help='Compare exact WOR-HT and Gumbel threshold weights')
+    wor.add_argument('--seed', type=int, default=42)
+    wor.add_argument('--group-size', type=int, choices=range(1, 7), default=4)
     inc = sub.add_parser(
         'inclusion-demo',
         help='Run pure-NumPy 6^4=1,296 Inclusion-PG audit and Online-EB-CovShrink-SN demo',
@@ -244,7 +279,9 @@ def main(argv: list[str] | None = None) -> None:
     audit.add_argument('video_path', type=Path)
     audit.add_argument('--max-frames', type=int, default=16)
     args = parser.parse_args(argv)
-    if args.command == 'inclusion-demo':
+    if args.command == 'wor-demo':
+        print(json.dumps(run_wor_demo(args.seed, args.group_size), indent=2))
+    elif args.command == 'inclusion-demo':
         print(json.dumps(run_inclusion_demo(args.seed, args.group_size), indent=2))
     elif args.command == 'demo':
         print(json.dumps(run_cpu_demo(args.mine, args.eval, args.seed), indent=2))

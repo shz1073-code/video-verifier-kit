@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 (2026-12-30)
+
+- Added Plackett–Luce inclusion probabilities, exact WOR-HT gradient risk and two optimal shifts for K ≤ 12.
+- Added ranked Gumbel sampling and corrected leave-one-out weights for larger supports.
+- Added `vvkit wor-demo`, exhaustive tests and the NumPy-only CI check.
+
 ## 0.6.0 (2026-12-30)
 
 - Added Shifted-Inclusion-PG and Tilted-Inclusion-PG for deterministic, graded rewards and known sampling proposals.

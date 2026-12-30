@@ -1,6 +1,10 @@
-# video-verifier-kit (v0.6.0)
+# video-verifier-kit (v0.7.0)
 
 > Can I trust the reward signal & gradient I am optimizing? Pure-NumPy verifier calibration, unbiased policy-gradient variance reduction (`Inclusion-PG`, `SN-RLOO`, `Online-EB-CovShrink-SN`), streaming doubly-robust auditing, and optional `[video]` CPU-first 3-tier video verification funnel (Apache-2.0).
+
+## New in 0.7.0
+
+Use `wor_inclusion_probs`, `optimal_wor_shift` and `wor_ht_pg_weights` for small action sets. For larger supports pass descending ranks and the next key from `gumbel_topk_sample` to `gumbel_topk_rb_weights`. The ranked correction removes peer selection bias. Weighting is O(G) after sampling. Threshold noise can dominate at small G. Run `vvkit wor-demo`. See [the WOR guide](docs/WOR_GUMBEL_PG.md).
 
 ## New in 0.6.0
 

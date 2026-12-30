@@ -5,7 +5,6 @@ from math import comb
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 import pytest
 
@@ -36,6 +35,7 @@ def test_audit_video_file_bounded_seek_and_stream_fallback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    cv2 = pytest.importorskip('cv2')
     clip = make_synthetic_clip(seed=17, n_frames=40, size=64)
     vid_path = tmp_path / 'long.avi'
     writer = cv2.VideoWriter(str(vid_path), cv2.VideoWriter_fourcc(*'MJPG'), 12.0, (64, 64))
@@ -103,6 +103,9 @@ def test_calibrator_logspace_mcnemar_and_input_guards() -> None:
     with pytest.raises(ValueError, match='pair weights'):
         bt_margin_loss_and_grad(p, x, [(0, 1, 0.0), (2, 3, 0.0)])
 
+
+def test_calibrator_video_split_guards() -> None:
+    pytest.importorskip('cv2')
     rows = build_synthetic_benchmark(n_mine=2, n_eval=2, n_frames=8, size=64)
     judge = MockPixelJudge()
     for row in rows:
@@ -207,6 +210,7 @@ def test_streaming_dr_pps_boundary_subnormal_and_ledger_atomicity() -> None:
 
 
 def test_physical_color_order_overshoot_blank_noop_and_nonsquare_splice() -> None:
+    cv2 = pytest.importorskip('cv2')
     # color_order distinguishes BGR vs RGB luminance cleanly
     pure_first_ch = np.zeros((4, 16, 16, 3), dtype=np.uint8)
     pure_first_ch[:, :, :, 0] = 255

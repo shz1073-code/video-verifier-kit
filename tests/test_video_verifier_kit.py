@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pytest
 
@@ -20,6 +19,7 @@ from video_verifier_kit.stress import (
 
 
 def test_l0_luminance_agnostic_gates_and_l1_jitter() -> None:
+    pytest.importorskip('cv2')
     clean = make_synthetic_clip(seed=7, n_frames=16, size=128)
     assert check_physical(clean)['status'] == 'PASS'
 
@@ -119,6 +119,9 @@ def test_grpo_diagnostics_dpo_split_isolation_and_calibrator_guard() -> None:
     assert diag['leak_indices'] == [1]
     assert diag['dominated'] is True
 
+
+def test_dpo_video_split_guard() -> None:
+    pytest.importorskip('cv2')
     # Strict mine/eval split guard blocks overlapping source_id
     rows = build_synthetic_benchmark(n_mine=2, n_eval=2, n_frames=8, size=64)
     judge = MockPixelJudge()
@@ -135,6 +138,7 @@ def test_grpo_diagnostics_dpo_split_isolation_and_calibrator_guard() -> None:
 
 
 def test_cli_demo_and_audit_video(tmp_path: Path) -> None:
+    cv2 = pytest.importorskip('cv2')
     report = run_cpu_demo(n_mine=3, n_eval=4, seed=42)
     assert report['dpo_mine_pairs']['eval_leak_count'] == 0
     assert report['arms']['funnel_rules']['l2_call_rate']['candidate'] < 0.65

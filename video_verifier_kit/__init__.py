@@ -88,10 +88,25 @@ from video_verifier_kit.verifier_risk import (
     score_norm_sq_stable,
 )
 
-__version__ = '0.6.0'
+from video_verifier_kit.wor_pg import (
+    exact_wor_ht_mse,
+    gumbel_topk_rb_weights,
+    gumbel_topk_sample,
+    optimal_wor_shift,
+    wor_ht_pg_weights,
+    wor_inclusion_probs,
+)
+
+__version__ = '0.7.0'
 
 __all__ = [
     '__version__',
+    'exact_wor_ht_mse',
+    'gumbel_topk_rb_weights',
+    'gumbel_topk_sample',
+    'optimal_wor_shift',
+    'wor_ht_pg_weights',
+    'wor_inclusion_probs',
     'inclusion_pg',
     'pg_estimators',
     'rubric',
