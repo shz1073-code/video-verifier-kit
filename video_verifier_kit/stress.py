@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-import cv2
 import numpy as np
 
 TAGS: tuple[str, ...] = (
@@ -16,6 +15,16 @@ TAGS: tuple[str, ...] = (
 )
 
 
+def _require_cv2() -> Any:
+    try:
+        import cv2
+    except ImportError as exc:
+        raise ImportError(
+            "OpenCV is required for video I/O. Install via: pip install 'video-verifier-kit[video]'"
+        ) from exc
+    return cv2
+
+
 class VideoGenerator(Protocol):
     """Pluggable interface for T2V/I2V diffusion models (Wan, CogVideoX, Hunyuan, etc.)."""
 
@@ -26,6 +35,7 @@ class VideoGenerator(Protocol):
 
 def make_synthetic_clip(seed: int, n_frames: int = 16, size: int = 128) -> np.ndarray:
     """Create a smooth textured moving video clip `(T, H, W, 3)` uint8 BGR for CPU benchmarks."""
+    cv2 = _require_cv2()
     rng = np.random.default_rng(seed)
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     grain = rng.normal(0.0, 5.5, size=(size, size)).astype(np.float32)
@@ -66,6 +76,7 @@ def apply_degradation(frames: np.ndarray, tag: str, seed: int = 0) -> np.ndarray
         out[:] = out[0:1]
         return out
     if tag == 'pseudo_hdr':
+        cv2 = _require_cv2()
         proc = []
         for f in out:
             hsv = cv2.cvtColor(f, cv2.COLOR_BGR2HSV).astype(np.float32)
@@ -87,8 +98,15 @@ def apply_degradation(frames: np.ndarray, tag: str, seed: int = 0) -> np.ndarray
             proc.append(np.clip(shifted + flicker, 0, 255).astype(np.uint8))
         return np.stack(proc, axis=0)
     if tag == 'hard_cut_splice':
+        cv2 = _require_cv2()
         mid = len(out) // 2
-        other = make_synthetic_clip(seed + 5000, n_frames=len(out), size=out.shape[1])
+        h, w = out.shape[1], out.shape[2]
+        base_size = max(h, w, 16)
+        other = make_synthetic_clip(seed + 5000, n_frames=len(out), size=base_size)
+        if other.shape[1] != h or other.shape[2] != w:
+            other = np.stack([
+                cv2.resize(f, (w, h), interpolation=cv2.INTER_AREA) for f in other
+            ], axis=0)
         other = (255 - other).astype(np.uint8)
         out[mid:] = other[mid:]
         return out

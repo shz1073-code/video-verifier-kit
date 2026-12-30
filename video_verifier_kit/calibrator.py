@@ -68,11 +68,15 @@ def bce_loss_and_grad(
     l2_reg: float,
 ) -> tuple[float, np.ndarray]:
     """Class-balanced Pointwise Binary Cross-Entropy with exact analytical gradient."""
+    if len(x) == 0:
+        raise ValueError('empty feature matrix')
+    if (sample_weights < 0.0).any() or float(sample_weights.sum()) <= 0.0:
+        raise ValueError('sample_weights must be non-negative with positive sum')
     w, b = params[:-1], params[-1]
     logits = x @ w + b
     probs = _sigmoid(logits)
     ce = np.maximum(logits, 0.0) - logits * y + np.log1p(np.exp(-np.abs(logits)))
-    w_sum = max(float(sample_weights.sum()), 1e-12)
+    w_sum = float(sample_weights.sum())
     loss = float((sample_weights * ce).sum() / w_sum + 0.5 * l2_reg * float(w @ w))
     diff = sample_weights * (probs - y) / w_sum
     gw = x.T @ diff + l2_reg * w
@@ -93,14 +97,22 @@ def bt_margin_loss_and_grad(
     anchor_weight: float = 0.25,
 ) -> tuple[float, np.ndarray]:
     """Hard-Negative Weighted Bradley-Terry Pairwise Margin + Score Reg + Light BCE Anchor."""
+    n = len(x)
+    if n == 0:
+        raise ValueError('empty feature matrix')
     w, b = params[:-1], params[-1]
     scores = x @ w + b
-    n = len(x)
     grad_s = np.zeros(n, dtype=np.float64)
     pair_loss = 0.0
     if pairs:
+        if any(wt < 0.0 or not math.isfinite(wt) for _, _, wt in pairs):
+            raise ValueError('pair weights must be finite and non-negative')
         w_sum = sum(wt for _, _, wt in pairs)
+        if w_sum <= 0.0:
+            raise ValueError('pair weights must sum to a positive value')
         for ip, im, wt in pairs:
+            if wt == 0.0:
+                continue
             u = gamma * (scores[ip] - scores[im] - margin)
             sp = float(np.log1p(np.exp(-abs(u))) + max(-u, 0.0))
             pair_loss += wt * sp / w_sum
@@ -178,6 +190,10 @@ def fit_verifier_calibrator(
     reg_grid: tuple[float, ...] = (0.25, 0.75, 1.5, 3.0),
 ) -> dict[str, Any]:
     """Fit scaler, L2 reg (LOSO-CV), and linear head ONLY on mine_rows; score eval_rows once."""
+    if not mine_rows:
+        raise ValueError('mine_rows cannot be empty')
+    if not reg_grid:
+        raise ValueError('reg_grid cannot be empty')
     mine_srcs = {str(r['source_id']) for r in mine_rows}
     eval_srcs = {str(r['source_id']) for r in eval_rows}
     if mine_srcs & eval_srcs:
@@ -188,6 +204,8 @@ def fit_verifier_calibrator(
         raise ValueError('no non-rejected mine rows available for fitting')
     x_raw = np.stack([extract_features(r['funnel']) for r in active])
     y_mine = np.asarray([1.0 if r['tag'] == 'clean' else 0.0 for r in active], dtype=np.float64)
+    if not (y_mine > 0.5).any() or not (y_mine <= 0.5).any():
+        raise ValueError('mine split must contain both clean and degraded active rows')
     srcs = [str(r['source_id']) for r in active]
     unique_srcs = sorted(set(srcs))
 
@@ -221,6 +239,8 @@ def fit_verifier_calibrator(
             for hold in unique_srcs:
                 tr = [i for i, s in enumerate(srcs) if s != hold]
                 va = [i for i, s in enumerate(srcs) if s == hold]
+                if not tr or not (y_mine[tr] > 0.5).any() or not (y_mine[tr] <= 0.5).any():
+                    continue
                 mu, sd, params = _train([active[i] for i in tr], x_raw[tr], y_mine[tr], reg)
                 va_scores = _sigmoid(((x_raw[va] - mu) / sd) @ params[:-1] + params[-1])
                 va_y = y_mine[va]
@@ -265,13 +285,25 @@ def fit_verifier_calibrator(
 
 
 def exact_mcnemar(base_only: int, cand_only: int) -> float:
-    """Two-sided exact binomial McNemar p-value."""
+    """Two-sided exact binomial McNemar p-value computed in exact log-space."""
+    if min(base_only, cand_only) < 0:
+        raise ValueError('negative discordant count')
     n = base_only + cand_only
     if n == 0:
         return 1.0
     k = min(base_only, cand_only)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2.0 ** n)
-    return min(1.0, 2.0 * tail)
+    log_n_fact = math.lgamma(n + 1)
+    log_half_n = n * math.log(2.0)
+    log_terms = [
+        log_n_fact - math.lgamma(i + 1) - math.lgamma(n - i + 1) - log_half_n
+        for i in range(k + 1)
+    ]
+    max_log = max(log_terms)
+    log_tail = max_log + math.log(sum(math.exp(t - max_log) for t in log_terms))
+    log_p = math.log(2.0) + log_tail
+    if log_p >= 0.0:
+        return 1.0
+    return min(1.0, math.exp(log_p))
 
 
 def paired_cluster_bootstrap(
@@ -312,6 +344,8 @@ def evaluate_arm_vs_baseline(
     min_clean: float = 0.75,
 ) -> dict[str, Any]:
     """Evaluate a verifier arm on unseen eval groups with Bootstrap CI, McNemar, GRPO, and Gate."""
+    if not eval_rows:
+        raise ValueError('eval_rows cannot be empty')
     groups: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     for row in eval_rows:
         groups[str(row['source_id'])][str(row['tag'])] = row
@@ -324,9 +358,13 @@ def evaluate_arm_vs_baseline(
     grpo_leaks = 0
     grpo_total = 0
 
-    for _, grp in sorted(groups.items()):
+    for src_id, grp in sorted(groups.items()):
+        if 'clean' not in grp:
+            raise ValueError(f'eval group {src_id} missing clean trajectory')
         ref_id = str(grp['clean']['trajectory_id'])
         bad_ids = [str(r['trajectory_id']) for t, r in sorted(grp.items()) if t != 'clean']
+        if not bad_ids:
+            raise ValueError(f'eval group {src_id} missing degraded trajectories')
         all_ids = [ref_id, *bad_ids]
 
         diag = diagnose_grpo_group(

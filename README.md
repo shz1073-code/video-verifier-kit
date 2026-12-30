@@ -4,174 +4,112 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
 [![CI](https://github.com/shz1073-code/video-verifier-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/shz1073-code/video-verifier-kit/actions)
 
-**CPU-first 3-tier video verifier funnel, zero-cost expected-logit VLM de-saturation, pairwise position-bias auditing, and GRPO/DPO reward diagnostics.**
+> **Can I trust the reward signal & gradient I am optimizing?**
+
+`video-verifier-kit` (`vvkit`) is a pure-NumPy verifier calibration, unbiased policy-gradient variance-reduction, and streaming doubly-robust auditing toolkit — with an optional `[video]` extra (`opencv-python-headless`) for CPU-first 3-tier video verification.
 
 <p align="center">
-  <img src="assets/video_verifier_v2_benchmark.png" alt="Video Verifier 5-Arm Ablation and Mixed-Gate GRPO Geometry" width="100%">
+  <img src="assets/v8_inclusion_pg_dominance.png" alt="Rao-Blackwellized Inclusion-PG Exact Score-Gram Dominance and Online GPU RLVR" width="100%">
 </p>
 
-## Why This Exists
+## Verified RTX 4090 Empirical Results (`v0.5.0`, [full report](docs/V8_INCLUSION_PG.md))
 
-Running a Vision-Language Model directly as a video quality verifier or RL reward model runs into four concrete failure modes we hit on real hardware (`Qwen3.5-4B`, RTX 4090):
+On sparse deterministic verifier rewards (exact $6^4 = 1,296$ enumeration parity `< 5e-16` bias, `< 2.3e-13` MSE error), zero-pilot **`Inclusion-PG`** weakly dominates every unbiased zero-on-miss baseline — including infeasible state-oracle `OracleGamma-SN` — on real 2.98M-parameter `Qwen3.5-4B` Rank-8 LoRA and real H1 heads:
 
-1. **Discrete greedy score saturation**: constrained `0..9` rubric decoding assigns identical full scores (`9 9 9 9`) to **52/72** clips, dragging pairwise clean win rate down to **8.3%**. Reading the exact softmax expectation $E[s_k] = \sum_{d=0}^{9} \frac{d}{9} P(d)$ from the **same** forward pass removes saturation (`52/72 -> 0/72`) and lifts pure-VLM rank win rate **8.3% -> 35.0%** (`46.7%` with transition-salient adaptive sampling) with zero extra GPU tokens.
-2. **Pairwise judge position bias**: bidirectional AB/BA swapping on `Qwen3.5-4B` flipped decisions **51.7%** (uniform) to **66.7%** (adaptive) of the time, with **0.0%** stable directional calls.
-3. **Wasted GPU budget on obvious physical defects**: frozen slides, blackouts, and hard scene cuts do not need a VLM. A lightweight CPU physical gate (`L0`) + dense Farneback optical-flow scorer (`L1`) cuts L2 GPU calls by **52.8%** (`597.8 ms -> 330.3 ms/video`).
-4. **Reward-scale distortion in mixed hard-gated GRPO**: when `L0` hard-rejects obvious failures to `reward = 0.0`, those zeros pull down the GRPO group mean $\mu_G$. Under pairwise `BT-Margin-HN`, non-rejected degraded clips (e.g., oversharpened pseudo-HDR) sit above $\mu_G$ and receive **positive** group advantage (`18/60` leaks) despite matching **90.0%** ranking accuracy and **1.7%** admission leak. Anchoring negative probabilities near `0` with class-balanced `Pointwise-BCE` cuts degraded positive-advantage leaks by **55%** (`18/60 -> 8/60`).
+| Benchmark | $G$ | RLOO | SN-RLOO | Gini-CovShrink-SN (pilot) | OracleGamma-SN (infeasible) | **Inclusion-PG (zero-pilot)** | vs. Oracle |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Real H1 (5-seed dev) | 4 / 16 | 40.19 / 7.89 | 44.99 / 5.55 | 23.38 / 4.46 | 21.87 / 3.82 | **18.19 / 1.81** | **`-16.8% / -52.6%`** |
+| Real 2.98M `Qwen3.5-4B` LoRA | 4 / 16 | 13.73 / 2.72 | 16.08 / 2.87 | 9.76 / 2.29 | 9.64 / 2.23 | **8.40 / 1.13** | **`-12.9% / -49.4%`** |
 
----
+- **Controlled online GPU RLVR (`G=4`)**: on H1 (5 seeds, 25 epochs), `Inclusion-PG` achieves `0.4856 ± 0.0056` dev Macro-F1 (**2.3x lower cross-seed SD** than `Gini-CovShrink-SN` `0.4841 ± 0.0130`, `cos = 0.9807`); on 2.98M `Qwen3.5-4B` LoRA (single seed 42, 60 updates, exact V7-2C schedule), it reaches `0.3206` dev Macro-F1 (`+5.44 pp` vs. SFT, rig 95% CI `[+2.68, +7.40 pp]`; vs. pilot-based `Gini-CovShrink-SN` `0.3395`, `Global-CovShrink-SN` `0.2571` with higher train objective `0.1837` / tighter `max_kl 0.2387`, `SN-RLOO` `0.2973`, `RLOO` `0.2733`), with highest step-1 probe cosine `0.8352` and 4-checkpoint mean probe cosine `0.6903` (single-seed trajectory variance applies) — using **zero offline pilot**.
+- **Honest negative boundary (`Online-EB-CovShrink-SN`, `B=16`, seed 42)**: small-batch leave-prompt-out (`10.93` LoRA / `30.47` H1 seed-42 at `G=4`) and prequential (`10.45` / `25.82`) empirical-Bayes shrinkage suffer estimation variance and lose to fixed `Gini-CovShrink-SN` (`9.76` LoRA seed-42 / `23.38` H1 5-seed mean) and `Inclusion-PG` (`8.40` / `18.19`).
 
-## Verified Benchmark (`Qwen3.5-4B`, 12 Unseen Sources / 72 Eval Clips)
+## What's Inside (`v0.5.0`)
 
-Measured under strict `mine` (6 sources, LOSO-CV) -> `eval` (12 unseen sources, 5 unseen rig groups) split isolation, with 1,000x paired source-level Bootstrap CIs and exact two-sided McNemar tests:
+1. **Rao-Blackwellized `Inclusion-PG` & `Online-EB-CovShrink-SN` (`video_verifier_kit.inclusion_pg`)**: strictly unbiased detached weights for sparse deterministic RLVR rewards (`1[N_a > 0] * (p_a / q_a) * R_a` using cancellation-free `log1p`/`expm1`), exact analytical full-parameter MSE matching exhaustive $6^4 = 1,296$ enumeration to `<1e-12`, cross-fitted LOPO/prequential `Online-EB-CovShrink-SN`, and explicit honest failure-boundary audits (`stochastic_reward_boundary_audit`, `tiny_prob_regime_audit`).
+2. **Unified Policy-Gradient Dispatcher & Exact Oracles (`video_verifier_kit.pg_estimators`)**: `compute_advantages(method, ...)` across `reinforce`, `grpo`, `dr_grpo`, `rloo`, `naive_gate_decomp`, `sn_rloo` (peak-split numerically stable `score_norm_sq`), and `inclusion_pg`, plus exact $K^G$ enumeration via `exact_discrete_pg_audit()`.
+3. **Generalized Rubric De-Saturation & Calibration (`video_verifier_kit.rubric`, `calibrator`)**: zero-extra-token softmax expected scores for arbitrary `(K, M)` rubric logits (`level_values`, `temperature`), `brier_score`, `expected_calibration_error`, bidirectional AB/BA `swap_audit`, and strict `mine -> eval` Pointwise-BCE vs. BT-Margin calibration.
+4. **Verifier-Gradient Risk & Unique-Budget Streaming DR (`video_verifier_kit.verifier_risk`, `streaming_dr`)**: exact verifier-to-gradient error propagation (`exact_verifier_gradient_risk`), KKT floored PPS block allocation (`pps_block_probs`), strictly unbiased Horvitz-Thompson DR correction (`dr_block_correction`, `-60.47%` MSE vs. uniform), and `UniqueBudgetLedger`.
+5. **Optional 3-Tier Video Funnel (`video_verifier_kit.physical`, `stress`, requires `[video]`)**: L0 luminance-agnostic physical/cut/HDR gate + L1 Farneback optical-flow jitter scorer + L2 label-blind `VideoJudge` hook (cuts GPU VLM calls by `52.8%`).
 
-| Verifier Arm | Pairwise Clean Win | Group Top-1 (`p`) | Clean Retention | Degraded Leak | `pseudo_hdr` Block | L2 GPU Calls | GRPO Bad Pos-Adv | Gate (`leak<=10%, clean>=75%`) |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| Pure VLM (Greedy) | 8.3% | 0.0% | 58.3% | 75.0% | 8.3% | 100.0% | 35 / 60 | `BLOCK` |
-| Pure VLM (Expected-Logit, 0-train) | 35.0% *(adapt. 46.7%)* | 0.0% | 58.3% | 75.0% | 8.3% | 100.0% | 39 / 60 | `BLOCK` |
-| 3-Tier Funnel (Rules v2) | 86.7% | 66.7% (`0.0078`) | 50.0% | 10.0% | 50.0% | **47.2%** | 15 / 60 | `BLOCK` |
-| **Funnel + Pointwise-BCE** *(mine-only)* | **90.0%** | **83.3%** (`0.00195`) | **83.3%** | **1.7%** | **91.7%** | **47.2%** | **8 / 60** | **`PASS`** |
-| **Funnel + BT-Margin-HN** *(mine-only)* | **90.0%** | **83.3%** (`0.00195`) | **83.3%** | **1.7%** | **91.7%** | **47.2%** | 18 / 60 | **`PASS`** |
-
-*Scope note: this controlled benchmark tests five deterministic physical/temporal failure modes (`static_ppt`, `pseudo_hdr`, `high_freq_jitter`, `hard_cut_splice`, `corrupt_black`) injected into real recordings. Extending to semantic hallucination or prompt-following in live T2V/I2V diffusion outputs requires plugging your generator into `VideoGenerator` and pairing `L2` semantic scores with blind human GSB labels.*
+Full derivations and v0.2–v0.4 empirical tables (including `SN-RLOO`, `Qwen3.5-4B` 2.98M-param Rank-8 LoRA Gram results, and 5-arm verifier benchmarks) live in [docs/THEORY_NOTES.md](docs/THEORY_NOTES.md).
 
 ---
 
-## Try It in 10 Seconds (Pure CPU)
+## Install & 15-Second Quickstart
 
-Only `numpy` and `opencv-python-headless` are required. The built-in CPU demo reproduces the 3-tier funnel, AB/BA position-bias swap audit, strict `mine`-only DPO mining, and the `Pointwise-BCE` vs. `BT-Margin-HN` GRPO reward-leakage gap right on a laptop:
+Core reward/PG/calibration/DR modules depend **only on `numpy`**:
 
 ```bash
-git clone https://github.com/shz1073-code/video-verifier-kit.git
-cd video-verifier-kit
-pip install -e ".[dev]"
+# Pure-NumPy install (zero OpenCV required)
+pip install -e .
+vvkit inclusion-demo
 
-# 1. End-to-end CPU funnel, swap bias, GRPO/DPO diagnostics, and BCE vs BT-Margin ablation
+# Optional OpenCV video I/O & 3-tier video funnel demo
+pip install -e ".[video]"
 vvkit demo --mine 3 --eval 4
-
-# 2. Audit any local MP4/AVI/MOV file through L0 physical + L1 optical-flow checks
 vvkit audit-video path/to/generated.mp4 --max-frames 16
-
-# 3. Run unit tests (including analytical vs finite-diff gradient checks)
-pytest tests -q
 ```
 
 ---
 
-## Python API
+## Python API Examples
 
-### Expected-Logit De-Saturation & Bidirectional Swap Audit
+### Unbiased `Inclusion-PG`, `SN-RLOO`, and Exhaustive Enumeration
 
 ```python
 import numpy as np
-from video_verifier_kit import expected_rubric_from_logits, swap_audit
+from video_verifier_kit import compute_advantages, exhaustive_inclusion_audit
 
-# Zero extra GPU tokens: pass raw (4, 10) digit logits + (7,) defect-reason logits from generate()
-out = expected_rubric_from_logits(digit_logits, reason_logits)
-# -> {'expected_axes': [...], 'expected_total': 0.842, 'score_entropy': 0.61, 'p_clean_reason': 0.89}
+probs = np.array([0.42, 0.22, 0.14, 0.10, 0.07, 0.05])
+scores = np.eye(6) - probs[None, :]
+audit = exhaustive_inclusion_audit(probs, np.array([1.0, 0, 0, 0, 0, 0]), scores @ scores.T, 4)
+print(audit["estimators"]["inclusion_pg"]["mse"], audit["estimators"]["rloo"]["mse"])
 
-# Measure pairwise VLM order sensitivity across AB and BA passes
-audit = swap_audit(ab_pass, ba_pass)
-# -> {'flip': True/False, 'consistent': ..., 'winner': -1|0|1, 'corrected_margin': ...}
+adv = compute_advantages("inclusion_pg", rewards, probs=probs, actions=actions)
 ```
 
-### 3-Tier Funnel & GRPO Group Diagnostics
+### Generalized `(K, M)` Rubric De-Saturation & Calibration
 
 ```python
-from video_verifier_kit import MockPixelJudge, component_scores, diagnose_grpo_group, run_funnel
+from video_verifier_kit import brier_score, expected_calibration_error, expected_rubric_from_logits, swap_audit
 
-judge = MockPixelJudge()  # Or plug in any custom VideoJudge (Qwen/vLLM/GPT-4o/Gemini)
-verdict = run_funnel(frames, prompt="A red ball rolls smoothly across a wooden desk.", judge=judge)
+out = expected_rubric_from_logits(digit_logits, level_values=[1.0, 2.0, 3.0, 4.0, 5.0], temperature=1.2)
+ece = expected_calibration_error(pred_probs, gold_labels, n_bins=10)
+brier = brier_score(pred_probs, gold_labels)
+swap = swap_audit(ab_pass, ba_pass)
+```
 
-diag = diagnose_grpo_group(
-    rewards=[v["reward"] for v in group_verdicts],
-    components=[component_scores(v) for v in group_verdicts],
-    is_degraded=[False, True, True, True],
-)
-# Flags zero-variance collapse, single-dimension dominance (>=70% var), and degraded A_i > 0 leaks
+### Streaming Unique-Budget Doubly Robust Auditing
+
+```python
+from video_verifier_kit import dr_block_correction, exact_block_dr_mse, pps_block_probs
+
+probs = pps_block_probs(influence_norms * error_scales, floor=0.02)
+g_hat = dr_block_correction(cheap_grads, true_grad_i, chosen_idx=i, propensity=probs[i])
+mse = exact_block_dr_mse(discrepancy_gram, probs)
 ```
 
 ---
 
 ## Modules
 
-| Module | Responsibility |
-|---|---|
-| `video_verifier_kit.physical` | `L0` luminance-agnostic physical/cut/HDR gate, `L1` Farneback optical flow jitter scorer, uniform/adaptive frame sampling, `run_funnel()` |
-| `video_verifier_kit.rubric` | Label-blind `VideoJudge` protocol, `expected_rubric_from_logits()`, bidirectional `swap_audit()`, deterministic `MockPixelJudge` |
-| `video_verifier_kit.diagnostics` | Additive `component_scores()`, `diagnose_grpo_group()`, strict `mine`-only `mine_dpo_pairs()` hard-negative miner |
-| `video_verifier_kit.pg_estimators` | Closed-form strictly unbiased **`sn_rloo_advantages`** (Score-Norm Optimal LOO), `rloo_advantages`, `dr_grpo_advantages`, `grpo_advantages`, and `exact_discrete_pg_audit()` |
-| `video_verifier_kit.verifier_risk` | Exact linear-group verifier-gradient error propagation (`linear_group_influence`, `exact_verifier_gradient_risk`), doubly-robust water-filling **`optimal_audit_probs`** (`DR-GradInfluence`), AB/BA log-odds decomposition, Clopper-Pearson UCB, $O(V)$ `score_norm_sq_stable`, and `Gini-CovShrink-SN` helpers |
-| `video_verifier_kit.streaming_dr` | Fixed-size 1-per-block KKT floored PPS allocator (`pps_block_probs`), strictly unbiased Horvitz-Thompson DR block correction (`dr_block_correction`), exact cross-clip finite-block MSE (`exact_block_dr_mse`), and `UniqueBudgetLedger` |
-| `video_verifier_kit.calibrator` | Pure-NumPy `bce_loss_and_grad`, `bt_margin_loss_and_grad`, strict `mine -> eval` LOSO-CV calibrator, cluster Bootstrap CI & exact McNemar |
-| `video_verifier_kit.stress` | Procedural textured video clips, 5 controlled degradations, pluggable `VideoGenerator` protocol |
+| Module | Dependencies | Responsibility |
+|---|---|---|
+| `video_verifier_kit.inclusion_pg` | `numpy` | `Inclusion-PG`, `Online-EB-CovShrink-SN`, exact $K^G$ audit, failure-boundary audits |
+| `video_verifier_kit.pg_estimators` | `numpy` | Unified `compute_advantages()`, `sn_rloo_advantages()`, peak-split `score_norm_sq()` |
+| `video_verifier_kit.rubric` | `numpy` | Arbitrary `(K, M)` `expected_rubric_from_logits()`, `brier_score`, ECE, `swap_audit` |
+| `video_verifier_kit.verifier_risk` | `numpy` | Verifier-gradient error propagation, `DR-GradInfluence`, Clopper-Pearson UCB, Gini shrinkage |
+| `video_verifier_kit.streaming_dr` | `numpy` | KKT floored PPS allocation, Horvitz-Thompson DR block correction, `UniqueBudgetLedger` |
+| `video_verifier_kit.calibrator` | `numpy` | Strict `mine -> eval` LOSO-CV Pointwise-BCE vs. BT-Margin, cluster Bootstrap, McNemar |
+| `video_verifier_kit.diagnostics` | `numpy` | GRPO group advantage collapse/leak diagnostics, strict `mine`-only DPO pair mining |
+| `video_verifier_kit.physical` & `stress` | `numpy` + `[video]` | Optional L0 physical/cut/HDR gate, L1 optical flow, synthetic stress benchmark |
 
----
+## Companion Repositories
 
-## Exact-Oracle Gated Policy-Gradient Study (`v0.2.0`: `SN-RLOO`)
-
-When optimizing gated RLVR rewards $r(x, a) = g(x, a)\,s(x, a)$, our exact full-parameter policy-gradient oracle audit across 5 seeds (`256` MC draws per batch) exposes three concrete properties implemented in `video_verifier_kit.pg_estimators`:
-
-<p align="center">
-  <img src="assets/gated_pg_oracle_sn_rloo.png" alt="Exact Full-Parameter Oracle Gradient Variance and 5-Seed SN-RLOO Results" width="100%">
-</p>
-
-1. **Standard `GRPO-StdNorm` severely distorts imbalanced gated gradients**: full-parameter cosine similarity drops to **0.575** (~55° bias, relative bias `2.97x`), minority-class gradient share collapses **78.6% -> 44.5% (`-34.1 pp`)**, and MSE reaches `4.96` (`103.6x` higher than `SN-RLOO`).
-2. **Algebraic collapse of naive LOO gate decomposition**: decomposing pass probability and conditional quality with leave-one-out averages reduces identically to plain `RLOO` (`max_abs_diff < 1e-12`).
-3. **Closed-form Score-Norm Optimal LOO (`SN-RLOO`)**: weighting leave-one-out rewards by the exact softmax logit score norm squared $\|e_{a_j} - \pi\|_2^2 = 1 - 2\pi_{a_j} + \|\pi\|_2^2$ requires **zero extra backward passes**, stays **strictly unbiased**, captures **99.9%** of exact full-network optimal baseline geometry (`0.02093 vs 0.02091`), cuts gradient variance by **`-33.9%` at `G=16`** (`-41.1%` at pass rate `p=0.6, G=8`), and delivers the highest confound-free 5-seed test Macro-F1 (**`43.92% +/- 0.87%`**, `+1.51 pp` over SFT, **`-58%` seed SD** vs `RLOO`) — while transparently exhibiting a group-size phase transition where tiny `G <= 4` suffers denominator noise (`+14.7%` at `G=3` vs `-54.4%` at `G=8`).
-
-```python
-from video_verifier_kit import exact_discrete_pg_audit, sn_rloo_advantages
-
-# Strictly unbiased, zero extra backward pass (uses only softmax probs & sampled actions)
-adv = sn_rloo_advantages(rewards, probs, actions)
-
-# Exact K^G tuple enumeration against analytical policy gradient oracle
-audit = exact_discrete_pg_audit(probs=[0.7, 0.2, 0.1], action_rewards=[1.0, 0.0, 0.0], group_size=8)
-# -> sn_rloo bias_norm == 0.0, variance reduced -54.4% vs plain RLOO
-```
-
-## Verifier Gradient Alignment, `DR-GradInfluence` & Covariance-Aware LOO (`v0.3.0`)
-
-Building on `v0.2.0`, `video_verifier_kit.verifier_risk` adds exact verifier-gradient error propagation and covariance-aware LOO shrinkage:
-
-<p align="center">
-  <img src="assets/v6_p3_verifier_grad_and_qwen32l.png" alt="Verifier Gradient Alignment, DR-GradInfluence, and Qwen3.5-4B 32-Layer Probe" width="100%">
-</p>
-
-1. **Identical pairwise ranking (`90.0%`) can still induce divergent policy updates**: on real `Qwen3.5-4B` verifier trajectories (`12` eval sources / `5` rigs), `Full-BCE` (`8/60` above-mean degraded rewards) and `Full-BT-Margin` (`18/60`) match on pairwise win rate (`90.0%`) and Top-1 (`83.3%`), yet `Full-BT-Margin` drops initial expected gradient cosine from **`+0.8164` to `+0.5674`** and cuts coupled 5-seed selector true utility by **`-6.13 pp`** (`49.88%` vs `43.75%`). *Honest control*: `Physical-Only-BCE` (L0+L1 only, zero VLM features in the reward model) reaches `+0.8497` cosine / `49.96%` utility, confirming no incremental VLM benefit on low-level synthetic corruptions.
-2. **Influence-weighted doubly-robust auditing (`DR-GradInfluence`)**: weighting Bernoulli audit probabilities by exact gradient-influence norm times error scale ($\rho_i^* = \mathrm{clip}(c\|A_i\|_2\hat\sigma_i, \rho_{\min}, 1)$) cuts conditional audit-induced gradient MSE by **`-10.7%` to `-19.4%`** vs uniform auditing and **`-13.1%` to `-23.3%`** vs uncertainty-only auditing across 10%–50% expected per-occurrence audit rates (*note: on a repeatedly sampled 72-trajectory finite pool, all three 20%-per-occurrence DR policies audited 71–72/72 unique trajectories and reached similar selector utility ~`62.1–62.3%`, so this demonstrates per-occurrence MSE reduction rather than unique-label savings*).
-3. **Covariance-aware LOO shrinkage & exploratory `Gini-CovShrink-SN`**: exact finite-group variance decomposition (`assets/v6_p1_covshrink_and_seq_oracle.png`) shows that `SN-RLOO`'s small-$G$ regression is driven by doubled shared-sample peer covariance; conditioning train-fitted shrinkage on observable policy Gini impurity (`1 - ||pi||_2^2`) reduces exact full-H1 dev variance across all $G \in \{2,3,4,8,16\}$ (`-19.6%` vs `SN-RLOO` at `G=16`, exploratory post-hoc bin selection).
-
-<p align="center">
-  <img src="assets/v6_p1_covshrink_and_seq_oracle.png" alt="Covariance-Aware LOO Shrinkage and Autoregressive Sequence Oracles" width="100%">
-</p>
-
-## Real 2.98M-Param LoRA Gram & Strict Unique-Budget Streaming DR (`v0.4.0`)
-
-`video_verifier_kit.streaming_dr` adds finite-block 1-per-block PPS doubly-robust gradient correction (`pps_block_probs`, `dr_block_correction`, `exact_block_dr_mse`, `UniqueBudgetLedger`), validated on real `Qwen3.5-4B` Rank-8 LoRA and 10-seed streaming experiments:
-
-<p align="center">
-  <img src="assets/v7_lora_rlvr_and_unique_dr.png" alt="V7-2 Exact 2.98M-Param Qwen3.5-4B LoRA Gram Variance and Strict Unique-Budget Streaming DR" width="100%">
-</p>
-
-1. **Prospective `Gini-CovShrink-SN` transfer on real `Qwen3.5-4B` Rank-8 LoRA (`2,981,888` params, exact 6×6 score Gram `|pi^T G pi| <= 8.02e-13`)**: across `192` stratified dev clips spanning 7 unseen rigs, strictly train-fitted `Gini-CovShrink-SN` (fixed v6 edges `[0.05, 0.20, 0.45]`) reduces parameter-space MSE by **`-52.1%` (`G=2`) to `-20.3%` (`G=16`)** vs `SN-Logit` and **`-52.1%` to `-16.0%`** vs `RLOO` with strictly negative rig and video 95% CIs at every `G`, corroborated by live 64-clip online probe cosines (`Global 0.808`, `Gini 0.719` vs `RLOO 0.695`, `SN-RLOO 0.588`).
-2. **Strict unique-label-budget streaming `DR-GradInfluence` (`478/2,394 = 19.97%`, 10 stream seeds, expected-correctness gradient simulation)**: `DR-GradInfluence` cuts exact finite-block Horvitz-Thompson correction MSE by **`-60.47%` vs `DR-Uniform` (`95% CI [56.62%, 63.82%]`)** and **`-57.06%` vs `DR-Uncertainty` (`95% CI [54.74%, 59.38%]`)**, capturing **`84.7%`** of infeasible `Oracle-PPS-floor` (`339.9`) and recovering `+4.26 pp` Macro-F1 over `Cheap-Only` (`24.83% -> 29.09%`), while direct supervised `Budget-Matched-SFT` (`35.27%`) remains superior when full multi-class CE labels are available.
-
-```python
-import numpy as np
-from video_verifier_kit import dr_block_correction, exact_block_dr_mse, pps_block_probs
-
-probs = pps_block_probs(influence_norms * error_scales, floor=0.02)
-g_hat = dr_block_correction(cheap_grads, true_grad_i, chosen_idx=i, propensity=probs[i])
-mse = exact_block_dr_mse(discrepancy_gram, probs)  # sum ||D_i||^2 / p_i - ||sum D_i||^2
-```
-
-## Related AI Infra Repositories
-
-- **[vllm-multimodal-drift-lab](https://github.com/shz1073-code/vllm-multimodal-drift-lab)** — Hybrid KV-cache/linear-state capacity planner, async OpenAI SSE TTFT/TPOT/Goodput benchmarker, and 2x2 vLLM multimodal drift audit.
-- **[agent-eval-harness](https://github.com/shz1073-code/agent-eval-harness)** — Zero-dependency eval & execution infra: SHA-256 verified `RunLedger`/`ReleaseGate`, contamination firewall, and SQLite WAL `LeaseQueue`.
-- **[interventional-x](https://github.com/shz1073-code/interventional-x)** — End-to-end multimodal fluoroscopy video understanding and medical agent system where this verifier was developed.
+- **[vllm-multimodal-drift-lab](https://github.com/shz1073-code/vllm-multimodal-drift-lab)** — Causal serving-drift dissection, confidence-bounded stability routing, HF-config KV planner, and async SSE benchmarker.
+- **[agent-eval-harness](https://github.com/shz1073-code/agent-eval-harness)** — Zero-dependency Python stdlib eval, anytime-valid sequential release gates, judge calibration, and replay debugging.
+- **[Interventional-X](https://github.com/shz1073-code/interventional-x)** — Flagship multimodal medical video & agent case study proving all three companion libraries under stress.
 
 ## License
 

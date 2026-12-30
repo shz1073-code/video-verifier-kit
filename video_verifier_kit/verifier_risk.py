@@ -1,7 +1,7 @@
 """Verifier-induced policy-gradient error, DR-GradInfluence, and Gini-CovShrink helpers."""
 from __future__ import annotations
 
-from math import comb
+import math
 from typing import Any
 
 import numpy as np
@@ -129,11 +129,17 @@ def optimal_audit_probs(
     rho_min: float = 0.02,
 ) -> np.ndarray:
     """Water-filling allocation rho_i* = clip(c * ||A_i|| * sigma_i, rho_min, 1)."""
-    a_norm = np.maximum(np.asarray(influence_norms, dtype=np.float64), 0.0)
-    sigma = np.maximum(np.asarray(error_scales, dtype=np.float64), 0.0)
+    a_norm = np.asarray(influence_norms, dtype=np.float64)
+    sigma = np.asarray(error_scales, dtype=np.float64)
+    if a_norm.ndim != 1 or sigma.ndim != 1 or len(a_norm) == 0 or len(sigma) != len(a_norm):
+        raise ValueError('matching non-empty 1D arrays required')
+    if not (np.isfinite(a_norm).all() and np.isfinite(sigma).all()):
+        raise ValueError('influence_norms and error_scales must be finite')
+    if (a_norm < 0.0).any() or (sigma < 0.0).any():
+        raise ValueError('influence_norms and error_scales must be non-negative')
+    if not math.isfinite(float(budget)) or not math.isfinite(float(rho_min)) or rho_min < 0.0:
+        raise ValueError('budget must be finite and rho_min must be finite and >= 0')
     n = len(a_norm)
-    if n == 0 or len(sigma) != n:
-        raise ValueError('matching non-empty arrays required')
     if budget <= 0.0 or budget > n + 1e-12:
         raise ValueError('budget must lie in (0, N]')
     if budget >= n - 1e-12:
@@ -190,6 +196,12 @@ def dr_corrected_rewards(
     q = np.asarray(cheap_q, dtype=np.float64)
     r = np.asarray(true_r, dtype=np.float64)
     rho = np.asarray(audit_probs, dtype=np.float64)
+    if q.ndim != 1 or len(q) == 0 or r.shape != q.shape or rho.shape != q.shape:
+        raise ValueError('matching non-empty 1D arrays required')
+    if not (np.isfinite(q).all() and np.isfinite(r).all() and np.isfinite(rho).all()):
+        raise ValueError('dr_corrected_rewards inputs must be finite')
+    if (rho <= 0.0).any() or (rho > 1.0).any():
+        raise ValueError('audit probabilities must lie in (0, 1]')
     audited = (rng.random(len(q)) < rho).astype(np.float64)
     return q + (audited / rho) * (r - q), audited
 
@@ -218,22 +230,40 @@ def ab_ba_log_odds_decomposition(
 
 
 def clopper_pearson_upper(k_fail: int, n_total: int, delta: float = 0.05) -> float:
-    """Exact one-sided Clopper-Pearson upper confidence bound."""
-    if n_total <= 0 or not 0 <= k_fail <= n_total or not 0.0 < delta < 1.0:
+    """Exact one-sided Clopper-Pearson upper confidence bound in exact log-space."""
+    if (
+        n_total <= 0
+        or not 0 <= k_fail <= n_total
+        or not math.isfinite(float(delta))
+        or not 0.0 < delta < 1.0
+    ):
         raise ValueError('invalid binomial parameters')
     if k_fail == n_total:
         return 1.0
     if k_fail == 0:
         return float(1.0 - (delta ** (1.0 / n_total)))
 
-    def cdf(p: float) -> float:
-        return sum(comb(n_total, i) * (p ** i) * ((1.0 - p) ** (n_total - i))
-                   for i in range(k_fail + 1))
+    log_n_fact = math.lgamma(n_total + 1)
+    i_arr = np.arange(k_fail + 1, dtype=np.float64)
+    log_comb = np.array(
+        [log_n_fact - math.lgamma(i + 1) - math.lgamma(n_total - i + 1) for i in range(k_fail + 1)],
+        dtype=np.float64,
+    )
+    log_delta = math.log(delta)
 
-    lo, hi = k_fail / n_total, 1.0
+    def log_cdf(p: float) -> float:
+        if p <= 0.0:
+            return 0.0
+        if p >= 1.0:
+            return -math.inf
+        terms = log_comb + i_arr * math.log(p) + (n_total - i_arr) * math.log1p(-p)
+        m = float(np.max(terms))
+        return m + math.log(float(np.sum(np.exp(terms - m))))
+
+    lo, hi = 0.0, 1.0
     for _ in range(80):
         mid = 0.5 * (lo + hi)
-        if cdf(mid) > delta:
+        if log_cdf(mid) > log_delta:
             lo = mid
         else:
             hi = mid

@@ -10,16 +10,28 @@ def pps_block_probs(scores: np.ndarray, floor: float = 0.02) -> np.ndarray:
     """Exact KKT probability-proportional-to-size block distribution p_i = max(floor, c * s_i)."""
     s = np.asarray(scores, dtype=np.float64)
     if (s.ndim != 1 or len(s) == 0 or np.any(s < 0.0) or not np.isfinite(s).all()
-            or floor < 0.0 or floor * len(s) >= 1.0):
+            or not np.isfinite(floor) or floor < 0.0 or floor * len(s) > 1.0 + 1e-12):
         raise ValueError('invalid PPS scores or floor')
-    if not s.any():
+    if floor * len(s) >= 1.0 - 1e-12:
         return np.full(len(s), 1.0 / len(s), dtype=np.float64)
+    s_max = float(s.max())
+    if s_max <= 0.0:
+        return np.full(len(s), 1.0 / len(s), dtype=np.float64)
+    s_norm = s / s_max
     p = np.full(len(s), floor, dtype=np.float64)
     free = np.ones(len(s), dtype=bool)
-    while True:
+    while free.any():
         rem_mass = 1.0 - floor * int((~free).sum())
-        p[free] = s[free] * (rem_mass / float(s[free].sum()))
-        low = p < floor
+        free_sum = float(s_norm[free].sum())
+        if free_sum <= 0.0 or not np.isfinite(rem_mass / free_sum):
+            p[free] = rem_mass / int(free.sum())
+            break
+        scaled = s_norm[free] * (rem_mass / free_sum)
+        if not np.isfinite(scaled).all():
+            p[free] = rem_mass / int(free.sum())
+            break
+        p[free] = scaled
+        low = free & (p < floor)
         if not low.any():
             break
         free[low] = False
@@ -67,19 +79,35 @@ class UniqueBudgetLedger:
         reveal: Callable[[int], int],
     ) -> None:
         self._reveal = reveal
+        pilot_arr = np.asarray(pilot_indices, dtype=np.int64)
+        if pilot_arr.ndim != 1:
+            raise ValueError('pilot_indices must be a 1D array')
         self.blocks = [np.asarray(b, dtype=np.int64) for b in blocks]
-        self.pilot_count = len(pilot_indices)
+        self.pilot_count = len(pilot_arr)
         self.budget = self.pilot_count + len(self.blocks)
-        self.indices: list[int] = [int(i) for i in pilot_indices]
+        self.indices: list[int] = [int(i) for i in pilot_arr]
         self.seen: set[int] = set(self.indices)
         if len(self.seen) != self.pilot_count:
             raise ValueError('duplicate index in pilot')
+        covered: set[int] = set(self.seen)
+        for block in self.blocks:
+            if block.ndim != 1 or len(block) == 0:
+                raise ValueError('each block must be a non-empty 1D array')
+            b_items = [int(x) for x in block]
+            b_set = set(b_items)
+            if len(b_set) != len(b_items):
+                raise ValueError('duplicate index within block')
+            if b_set & covered:
+                raise ValueError('pilot and blocks must be pairwise disjoint')
+            covered.update(b_set)
 
     def query(self, idx: int) -> int:
+        idx_int = int(idx)
         step = len(self.indices) - self.pilot_count
         if (step >= len(self.blocks) or len(self.seen) >= self.budget
-                or idx in self.seen or idx not in self.blocks[step]):
+                or idx_int in self.seen or idx_int not in self.blocks[step]):
             raise ValueError('out-of-budget, out-of-order, or duplicate query')
-        self.seen.add(int(idx))
-        self.indices.append(int(idx))
-        return self._reveal(int(idx))
+        value = self._reveal(idx_int)
+        self.seen.add(idx_int)
+        self.indices.append(idx_int)
+        return value

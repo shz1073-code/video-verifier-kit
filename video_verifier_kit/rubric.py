@@ -1,7 +1,8 @@
-"""Label-blind VLM judge protocol, expected-logit de-saturation, and AB/BA position-bias audit."""
+"""Label-blind VLM judge protocol, expected-logit de-saturation, calibration, and AB/BA audit."""
 from __future__ import annotations
 
 from hashlib import sha256
+import math
 import random
 from typing import Any, Protocol
 
@@ -60,38 +61,123 @@ def build_rubric(values: list[float], reason_idx: int) -> dict[str, Any]:
 
 def expected_rubric_from_logits(
     digit_logits: np.ndarray,
-    reason_logits: np.ndarray,
+    reason_logits: np.ndarray | None = None,
+    *,
+    level_values: np.ndarray | list[float] | tuple[float, ...] | None = None,
+    temperature: float = 1.0,
 ) -> dict[str, Any]:
-    """Zero-extra-cost softmax expectation over discrete 0..9 rubric logits plus entropy."""
+    """Zero-extra-cost softmax expectation over arbitrary (K, M) rubric logits plus entropy.
+
+    Backward compatible with (4, 10) digit_logits + (7,) reason_logits calls while supporting
+    arbitrary axis counts K >= 1, level counts M >= 2, custom level_values, and temperature.
+    """
+    temp = float(temperature)
+    if not math.isfinite(temp) or temp <= 0.0:
+        raise ValueError('temperature must be finite and > 0')
+
     logits = np.asarray(digit_logits, dtype=np.float64)
-    if logits.shape != (4, 10) or not np.isfinite(logits).all():
-        raise ValueError('expected finite (4, 10) digit_logits array')
-    shifted = logits - logits.max(axis=1, keepdims=True)
+    if (
+        logits.ndim != 2
+        or logits.shape[0] < 1
+        or logits.shape[1] < 2
+        or not np.isfinite(logits).all()
+    ):
+        raise ValueError('expected finite 2D (K, M) digit_logits array with K >= 1, M >= 2')
+
+    _, n_levels = logits.shape
+    if level_values is None:
+        grid = np.linspace(0.0, 1.0, n_levels, dtype=np.float64)
+    else:
+        grid = np.asarray(level_values, dtype=np.float64)
+        if grid.shape != (n_levels,) or not np.isfinite(grid).all():
+            raise ValueError(f'expected finite ({n_levels},) level_values array')
+
+    scaled = logits / temp
+    shifted = scaled - scaled.max(axis=1, keepdims=True)
     probs = np.exp(shifted)
     probs = probs / probs.sum(axis=1, keepdims=True)
-    grid = np.arange(10, dtype=np.float64) / 9.0
     expected = (probs * grid[None, :]).sum(axis=1)
+    lo_bound = float(grid.min())
+    hi_bound = float(grid.max())
+    expected = np.clip(expected, lo_bound, hi_bound)
     entropy = -(probs * np.log(np.clip(probs, 1e-12, 1.0))).sum(axis=1)
 
-    r_logits = np.asarray(reason_logits, dtype=np.float64)
-    if r_logits.shape != (len(REASONS),) or not np.isfinite(r_logits).all():
-        raise ValueError(f'expected finite ({len(REASONS)},) reason_logits array')
-    r_shift = r_logits - r_logits.max()
-    r_probs = np.exp(r_shift)
-    r_probs = r_probs / r_probs.sum()
+    p_clean_reason: float | None = None
+    if reason_logits is not None:
+        r_logits = np.asarray(reason_logits, dtype=np.float64)
+        if r_logits.ndim != 1 or len(r_logits) < 1 or not np.isfinite(r_logits).all():
+            raise ValueError('expected finite non-empty 1D reason_logits array')
+        r_scaled = r_logits / temp
+        r_shift = r_scaled - r_scaled.max()
+        r_probs = np.exp(r_shift)
+        r_probs = r_probs / r_probs.sum()
+        p_clean_reason = float(r_probs[0])
+
     return {
-        'expected_axes': [float(np.clip(v, 0.0, 1.0)) for v in expected],
-        'expected_total': float(np.clip(expected.mean(), 0.0, 1.0)),
+        'expected_axes': [float(v) for v in expected],
+        'expected_total': float(np.clip(expected.mean(), lo_bound, hi_bound)),
         'score_entropy': float(entropy.mean()),
-        'p_clean_reason': float(r_probs[0]),
+        'p_clean_reason': p_clean_reason,
     }
+
+
+def _validate_binary_calibration_inputs(
+    probs: np.ndarray,
+    labels: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    p = np.asarray(probs, dtype=np.float64)
+    y = np.asarray(labels, dtype=np.float64)
+    if p.ndim != 1 or y.ndim != 1 or len(p) == 0 or len(p) != len(y):
+        raise ValueError('probs and labels must be non-empty 1D arrays of matching length')
+    if not (np.isfinite(p).all() and np.isfinite(y).all()):
+        raise ValueError('probs and labels must be finite')
+    if (p < 0.0).any() or (p > 1.0).any():
+        raise ValueError('probs must lie in [0, 1]')
+    if not np.all((y == 0.0) | (y == 1.0)):
+        raise ValueError('labels must be binary {0, 1}')
+    return p, y
+
+
+def brier_score(probs: np.ndarray, labels: np.ndarray) -> float:
+    """Mean squared probability calibration error: mean((probs - labels)^2)."""
+    p, y = _validate_binary_calibration_inputs(probs, labels)
+    return float(np.mean((p - y) ** 2))
+
+
+def expected_calibration_error(
+    probs: np.ndarray,
+    labels: np.ndarray,
+    n_bins: int = 10,
+) -> float:
+    """Equal-width Expected Calibration Error (ECE) over [0, 1]."""
+    if type(n_bins) is not int or n_bins < 1:
+        raise ValueError('n_bins must be a positive integer')
+    p, y = _validate_binary_calibration_inputs(probs, labels)
+    bin_ids = np.minimum((p * n_bins).astype(np.int64), n_bins - 1)
+    n = float(len(p))
+    ece = 0.0
+    for b in range(n_bins):
+        mask = bin_ids == b
+        count = int(mask.sum())
+        if count > 0:
+            conf = float(p[mask].mean())
+            acc = float(y[mask].mean())
+            ece += (count / n) * abs(acc - conf)
+    return float(ece)
+
+
+def _normalize_choice(raw: Any) -> str:
+    choice = str(raw).strip().upper()
+    if choice not in ('A', 'B', 'T'):
+        raise ValueError(f'invalid pairwise choice: {raw!r}')
+    return choice
 
 
 def swap_audit(first_pass: dict[str, Any], second_pass: dict[str, Any]) -> dict[str, Any]:
     """Canonicalize bidirectional AB / BA pairwise judge outputs to measure position bias."""
     sign = {'A': 1, 'T': 0, 'B': -1}
-    ab = sign[str(first_pass['choice'])]
-    ba = -sign[str(second_pass['choice'])]
+    ab = sign[_normalize_choice(first_pass['choice'])]
+    ba = -sign[_normalize_choice(second_pass['choice'])]
     return {
         'ab': first_pass,
         'ba': second_pass,
@@ -109,7 +195,8 @@ def summarize_swap_trials(trials: list[dict[str, Any]]) -> dict[str, float]:
         raise ValueError('expected at least one swap trial')
     n = float(len(trials))
     first_wins = sum(
-        int(t[order]['choice'] == 'A') for t in trials for order in ('ab', 'ba')
+        int(_normalize_choice(t[order]['choice']) == 'A')
+        for t in trials for order in ('ab', 'ba')
     ) / (2.0 * n)
     return {
         'trials': float(len(trials)),
