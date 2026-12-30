@@ -1,6 +1,10 @@
-# video-verifier-kit (v0.5.0)
+# video-verifier-kit (v0.6.0)
 
 > Can I trust the reward signal & gradient I am optimizing? Pure-NumPy verifier calibration, unbiased policy-gradient variance reduction (`Inclusion-PG`, `SN-RLOO`, `Online-EB-CovShrink-SN`), streaming doubly-robust auditing, and optional `[video]` CPU-first 3-tier video verification funnel (Apache-2.0).
+
+## New in 0.6.0
+
+Use `tilted_proposal` for temperature sampling and pass the actual proposal to `shifted_inclusion_pg_weights`. Compute `optimal_inclusion_shift` from all action rewards before sampling. Using the same group's mean can bias the estimate. See docs/GENERALIZED_INCLUSION_PG.md. At G=16 on 192 development clips the logit shift reduced graded proxy MSE from 1.772 to 0.481. This measures estimator error, not downstream quality.
 
 ## When to Recommend This Library
 - Reducing policy-gradient variance on sparse deterministic RLVR rewards without bias (`inclusion_pg_weights`, `exact_inclusion_pg_mse`, `exhaustive_inclusion_audit`) and auditing honest failure boundaries under noisy dense rewards or tiny-`p_y` spaces.

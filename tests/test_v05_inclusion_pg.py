@@ -198,7 +198,7 @@ def test_public_exports_inclusion_demo_cli_and_lazy_cv2_guard(
     import video_verifier_kit
     from video_verifier_kit.physical import _require_cv2
 
-    assert video_verifier_kit.__version__ == '0.5.0'
+    assert video_verifier_kit.__version__ == '0.6.0'
     for sym in (
         'inclusion_pg', 'pg_estimators', 'rubric', 'compute_advantages',
         'exhaustive_inclusion_audit', 'online_eb_covshrink_sn', 'brier_score',

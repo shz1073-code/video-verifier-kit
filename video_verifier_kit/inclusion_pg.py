@@ -1,4 +1,4 @@
-"""Rao-Blackwellized sparse-reward Inclusion-PG and honest Online-EB-CovShrink-SN comparator.
+"""Inclusion-PG for sparse and graded rewards, shifted baselines and tilted proposals.
 
 Pure NumPy implementation providing:
   - Log1p/expm1 numerically stable single and pairwise group inclusion probabilities q_a, q_ab.
@@ -195,6 +195,266 @@ def inclusion_pg_weights(
                 if qa > 0.0 and rews[j] != 0.0:
                     w_flat[row_idx, j] = scale * (float(p_row[act]) / qa) * float(rews[j])
     return w_flat.reshape(r.shape)
+
+
+def _policy(probs: np.ndarray) -> np.ndarray:
+    """Normalize roundoff in stored probabilities without silently dropping support."""
+    p = _validate_simplex(probs)
+    if np.any(np.asarray(probs) < 0):
+        raise ValueError('negative probability')
+    return p / p.sum(axis=-1, keepdims=True)
+
+
+def tilted_proposal(probs: np.ndarray, temperature: float) -> np.ndarray:
+    """Return softmax(log(p) / temperature) along the action axis, preserving zeros."""
+    p = _policy(probs)
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise ValueError('temperature must be positive and finite')
+    if temperature == 1:
+        return p
+    with np.errstate(divide='ignore', under='ignore', over='ignore'):
+        logits = np.log(p)
+        mass = np.exp((logits - logits.max(axis=-1, keepdims=True)) / temperature)
+        pi = mass / mass.sum(axis=-1, keepdims=True)
+    if np.any((p > 0) & (pi == 0)):
+        raise ValueError('temperature causes proposal support underflow')
+    return pi
+
+
+def _proposal(p: np.ndarray, proposal_probs: np.ndarray | None) -> np.ndarray:
+    if proposal_probs is None:
+        return p
+    pi = _policy(proposal_probs)
+    if pi.shape[-1] != p.shape[-1]:
+        raise ValueError('proposal must match target action count')
+    pi = np.broadcast_to(pi, p.shape)
+    if np.any((pi == 0) & (p > 0)):
+        raise ValueError('proposal must cover target support')
+    return pi
+
+
+def _state_shift(shift: float | np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
+    b = np.asarray(shift, dtype=np.float64)
+    if not np.isfinite(b).all() or b.shape not in ((), shape, (*shape, 1)):
+        raise ValueError('shift must be finite and scalar or per state')
+    return b.reshape((*shape, 1)) if b.ndim else b
+
+
+def shifted_inclusion_pg_weights(
+    probs: np.ndarray,
+    rewards: np.ndarray,
+    actions: np.ndarray,
+    *,
+    proposal_probs: np.ndarray | None = None,
+    shift: float | np.ndarray = 0.0,
+    distribution: str = 'equal',
+    scale_by_group_size: bool = False,
+) -> np.ndarray:
+    """Detached sum-form weights for sampled rewards (..., G) and policies (..., K).
+
+    Use the actual iid sampling proposal. The shift must be independent of the group
+    conditional on the state. Duplicate actions must have identical deterministic rewards.
+    """
+    a = np.asarray(actions)
+    r = np.asarray(rewards, dtype=np.float64)
+    if a.ndim < 1 or not np.issubdtype(a.dtype, np.integer) or a.shape != r.shape:
+        raise ValueError('expected integer actions and sampled rewards of shape (..., G)')
+    p = _policy(probs)
+    k, g = p.shape[-1], a.shape[-1]
+    if g < 1 or np.any((a < 0) | (a >= k)) or not np.isfinite(r).all():
+        raise ValueError('invalid group size, action index or reward')
+    p = np.broadcast_to(p, (*a.shape[:-1], k))
+    pi = _proposal(p, proposal_probs)
+    q = single_inclusion_prob(pi, g)
+    qa = np.take_along_axis(q, a, axis=-1)
+    if np.any(qa == 0):
+        raise ValueError('sampled action outside proposal support')
+    b = _state_shift(shift, a.shape[:-1])
+    with np.errstate(over='raise', invalid='raise'):
+        weights = (np.take_along_axis(p, a, axis=-1) / qa) * (r - b)
+    rows = np.arange(a.size // g)[:, None]
+    acts = a.reshape(-1, g)
+    if distribution == 'equal':
+        counts = np.zeros((len(rows), k), dtype=np.int64)
+        np.add.at(counts, (rows, acts), 1)
+        weights /= counts[rows, acts].reshape(a.shape)
+    elif distribution == 'first':
+        first = np.full((len(rows), k), g)
+        np.minimum.at(first, (rows, acts), np.arange(g))
+        weights *= (first[rows, acts] == np.arange(g)).reshape(a.shape)
+    else:
+        raise ValueError(f'unsupported distribution mode: {distribution}')
+    with np.errstate(over='raise'):
+        return weights * g if scale_by_group_size else weights
+
+
+def tilted_inclusion_pg_weights(
+    probs: np.ndarray,
+    rewards: np.ndarray,
+    actions: np.ndarray,
+    *,
+    proposal_probs: np.ndarray | None = None,
+    shift: float | np.ndarray = 0.0,
+    distribute: str = 'equal',
+) -> np.ndarray:
+    """Sum-form shifted weights with the supplied proposal, without ratio clipping."""
+    return shifted_inclusion_pg_weights(
+        probs, rewards, actions, proposal_probs=proposal_probs, shift=shift,
+        distribution=distribute,
+    )
+
+
+def _complement(prob: np.ndarray) -> np.ndarray:
+    # Subtraction loses the tail when the largest probability rounds to one.
+    peak = prob > .5
+    tail = np.where(peak, 0., prob).sum(axis=-1, keepdims=True)
+    return np.where(peak, tail, 1 - prob)
+
+
+def _risk_matrix(
+    probs: np.ndarray,
+    rewards: np.ndarray,
+    group_size: int,
+    proposal_probs: np.ndarray | None,
+    gram: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build M = diag(p) (K elementwise Cov(I/q)) diag(p), optionally batched."""
+    p = _policy(probs)
+    r = np.asarray(rewards, dtype=np.float64)
+    if r.shape != p.shape or not np.isfinite(r).all():
+        raise ValueError('expected finite per-action rewards matching probs')
+    pi = _proposal(p, proposal_probs)
+    q = single_inclusion_prob(pi, group_size)
+    k = p.shape[-1]
+    if gram is None:
+        scores = np.eye(k) - p[..., None, :]
+        diagonal = np.arange(k)
+        scores[..., diagonal, diagonal] = _complement(p)
+        kernel = scores @ scores.swapaxes(-1, -2)
+    else:
+        kernel = np.asarray(gram, dtype=np.float64)
+        if kernel.shape != (*p.shape, k) or not np.isfinite(kernel).all():
+            raise ValueError('expected a finite score Gram of shape (..., K, K)')
+        if not np.allclose(kernel, kernel.swapaxes(-1, -2), atol=1e-9, rtol=1e-7):
+            raise ValueError('score Gram must be symmetric')
+
+    # Factor pi_i*pi_j out of the survival gap before dividing by q_i*q_j.
+    # x = pi_i*pi_j / ((1-pi_i)*(1-pi_j)), with the limiting ratio G at x=0.
+    if np.any((pi > 0) & (pi < np.finfo(float).tiny)):
+        pi, p, q = (v.astype(np.longdouble) for v in (pi, p, q))
+    with np.errstate(divide='ignore'):
+        complement = _complement(pi)
+        log_surv = np.where(pi > .5, np.log(complement), np.log1p(-pi))
+        # Each off-diagonal ratio is <= 1. The diagonal is overwritten below.
+        num = pi[..., :, None]
+        den = np.maximum(num, complement[..., None, :])
+        fractions = np.divide(num, den, out=np.zeros_like(den), where=den > 0)
+        x = fractions * fractions.swapaxes(-1, -2)
+        gap = -np.expm1(group_size * np.log1p(-x))
+    factor = np.divide(gap, x, out=np.full_like(x, group_size), where=x > 0)
+    prev = np.exp((group_size - 1) * log_surv) if group_size > 1 else np.ones_like(pi)
+    with np.errstate(over='raise'):
+        ratio = np.divide(p, q, out=np.zeros_like(p), where=q > 0)
+    v = ratio * pi * prev
+    matrix = -factor * v[..., :, None] * v[..., None, :]
+    i = np.arange(k)
+    matrix[..., i, i] = p * ratio * np.exp(group_size * log_surv)
+    with np.errstate(over='raise', invalid='raise'):
+        return matrix * kernel, r
+
+
+def exact_generalized_inclusion_mse(
+    probs: np.ndarray,
+    rewards: np.ndarray,
+    gram: np.ndarray,
+    group_size: int,
+    *,
+    proposal_probs: np.ndarray | None = None,
+    shift: float | np.ndarray = 0.0,
+) -> float | np.ndarray:
+    """Exact per-state MSE for all-action rewards and a target score Gram (K p = 0)."""
+    m, r = _risk_matrix(probs, rewards, group_size, proposal_probs, gram)
+    d = r - _state_shift(shift, r.shape[:-1])
+    risk = np.maximum(np.einsum('...i,...ij,...j->...', d, m, d), 0.0)
+    if not np.isfinite(risk).all() or np.any(risk > np.finfo(float).max):
+        raise FloatingPointError('risk outside float64 range')
+    return float(risk) if risk.ndim == 0 else risk.astype(float, copy=False)
+
+
+def optimal_inclusion_shift(
+    probs: np.ndarray,
+    rewards: np.ndarray,
+    group_size: int,
+    *,
+    proposal_probs: np.ndarray | None = None,
+    gram: np.ndarray | None = None,
+) -> float | np.ndarray:
+    """Minimize the quadratic per state using all K rewards and no sampled groups.
+
+    Default to logit scores. Supply the parameter score Gram for the oracle.
+    If all scores vanish, every shift ties and we return zero.
+    """
+    m, r = _risk_matrix(probs, rewards, group_size, proposal_probs, gram)
+    weights = m.sum(axis=-1)
+    a = weights.sum(axis=-1)
+    b = (weights * r).sum(axis=-1)
+    result = np.divide(b, a, out=np.zeros_like(a), where=a > 0)
+    if not np.isfinite(result).all():
+        raise FloatingPointError('non-finite optimal shift')
+    return float(result) if result.ndim == 0 else result.astype(float, copy=False)
+
+
+def exhaustive_generalized_inclusion_audit(
+    probs: np.ndarray,
+    rewards: np.ndarray,
+    gram: np.ndarray,
+    group_size: int,
+    *,
+    proposal_probs: np.ndarray | None = None,
+    shift: float = 0.0,
+) -> dict[str, float | int]:
+    """Enumerate ordered tuples. Also measure bias from using the same group's mean."""
+    p = _policy(probs)
+    if p.ndim != 1 or type(group_size) is not int or group_size < 1:
+        raise ValueError('expected one state and positive integer group_size')
+    k = len(p)
+    if group_size > 16384 or k ** group_size > 16384:
+        raise ValueError('exhaustive audit limited to K**G <= 16384')
+    kernel = _validate_score_gram(gram, k)
+    if np.max(np.abs(kernel @ p)) > 1e-10 * max(1.0, np.max(np.abs(kernel))):
+        raise ValueError('expected target score Gram satisfying K p = 0')
+    pi = _proposal(p, proposal_probs)
+    analytical = exact_generalized_inclusion_mse(
+        p, rewards, kernel, group_size, proposal_probs=pi, shift=shift,
+    )
+    # Extended precision for the independent enumeration, including tuple probabilities.
+    p = p.astype(np.longdouble)
+    p /= p.sum()
+    pi = pi.astype(np.longdouble)
+    pi /= pi.sum()
+    r = np.asarray(rewards, dtype=np.longdouble)
+    acts = np.array(list(itertools.product(range(k), repeat=group_size)))
+    mass = pi[acts].prod(axis=1)
+    present = np.zeros((len(acts), k), dtype=bool)
+    present[np.arange(len(acts))[:, None], acts] = True
+    with np.errstate(divide='ignore'):
+        q = -np.expm1(group_size * np.log1p(-pi))
+    base = present * np.divide(p, q, out=np.zeros_like(p), where=q > 0)
+    # p*(r-b) and p*r represent the same target gradient since K p = 0.
+    diff = base * (r - shift) - p * (r - shift)
+    bias = mass @ diff
+    mse = mass @ np.sum((diff @ kernel) * diff, axis=1)
+    adaptive = mass @ (base * (r - r[acts].mean(axis=1, keepdims=True))) - p * r
+    adaptive -= adaptive.sum() * p
+    return {
+        'num_tuples': len(acts),
+        'max_coeff_bias': float(np.max(np.abs(bias))),
+        'bias_norm': math.sqrt(max(0.0, float(bias @ kernel @ bias))),
+        'same_group_mean_bias_norm': math.sqrt(max(0.0, float(adaptive @ kernel @ adaptive))),
+        'enumerated_mse': float(mse),
+        'analytical_mse': float(analytical),
+        'analytical_vs_enum_error': float(abs(mse - analytical)),
+    }
 
 
 def exact_inclusion_pg_mse(

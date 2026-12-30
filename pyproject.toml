@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-verifier-kit"
-version = "0.5.0"
+version = "0.6.0"
 description = "Verifier calibration, unbiased policy-gradient variance reduction (Inclusion-PG, SN-RLOO, Online-EB-CovShrink-SN), streaming doubly robust auditing, and optional CPU-first video funnel"
 readme = "README.md"
 license = { text = "Apache-2.0" }

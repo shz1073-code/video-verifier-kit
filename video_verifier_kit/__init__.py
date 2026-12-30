@@ -14,14 +14,20 @@ from video_verifier_kit.calibrator import (
 )
 from video_verifier_kit.diagnostics import component_scores, diagnose_grpo_group, mine_dpo_pairs
 from video_verifier_kit.inclusion_pg import (
+    exact_generalized_inclusion_mse,
     exact_inclusion_pg_mse,
+    exhaustive_generalized_inclusion_audit,
     exhaustive_inclusion_audit,
     inclusion_pg_weights,
     online_eb_covshrink_sn,
+    optimal_inclusion_shift,
     pairwise_cov_ratio,
     pairwise_inclusion_prob,
+    shifted_inclusion_pg_weights,
     single_inclusion_prob,
     stochastic_reward_boundary_audit,
+    tilted_inclusion_pg_weights,
+    tilted_proposal,
     tiny_prob_regime_audit,
 )
 from video_verifier_kit.pg_estimators import (
@@ -82,7 +88,7 @@ from video_verifier_kit.verifier_risk import (
     score_norm_sq_stable,
 )
 
-__version__ = '0.5.0'
+__version__ = '0.6.0'
 
 __all__ = [
     '__version__',
@@ -120,9 +126,11 @@ __all__ = [
     'evaluate_arm_vs_baseline',
     'exact_block_dr_mse',
     'exact_discrete_pg_audit',
+    'exact_generalized_inclusion_mse',
     'exact_inclusion_pg_mse',
     'exact_mcnemar',
     'exact_verifier_gradient_risk',
+    'exhaustive_generalized_inclusion_audit',
     'exhaustive_inclusion_audit',
     'expected_calibration_error',
     'expected_rubric_from_logits',
@@ -141,6 +149,7 @@ __all__ = [
     'opt_logit_baseline',
     'optimal_audit_probs',
     'paired_cluster_bootstrap',
+    'optimal_inclusion_shift',
     'pairwise_cov_ratio',
     'pairwise_inclusion_prob',
     'pps_block_probs',
@@ -150,10 +159,13 @@ __all__ = [
     'score_norm_sq',
     'score_norm_sq_stable',
     'score_temporal',
+    'shifted_inclusion_pg_weights',
     'single_inclusion_prob',
     'sn_rloo_advantages',
     'stochastic_reward_boundary_audit',
     'summarize_swap_trials',
     'swap_audit',
+    'tilted_inclusion_pg_weights',
+    'tilted_proposal',
     'tiny_prob_regime_audit',
 ]

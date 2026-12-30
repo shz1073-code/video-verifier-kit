@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from video_verifier_kit.inclusion_pg import inclusion_pg_weights
+from video_verifier_kit.inclusion_pg import inclusion_pg_weights, shifted_inclusion_pg_weights
 
 
 def _validate_probs(probs: np.ndarray) -> np.ndarray:
@@ -147,6 +147,8 @@ def compute_advantages(
     qualities: np.ndarray | None = None,
     eps: float = 1e-8,
     distribution: str = 'equal',
+    shift: float | np.ndarray = 0.0,
+    proposal_probs: np.ndarray | None = None,
 ) -> np.ndarray:
     """Unified advantage dispatcher supporting all group PG methods including 'inclusion_pg'.
 
@@ -169,6 +171,13 @@ def compute_advantages(
         if probs is None or actions is None:
             raise ValueError('sn_rloo requires probs and actions')
         return sn_rloo_advantages(rewards, probs, actions, eps=min(eps, 1e-12))
+    if key in ('shifted_inclusion_pg', 'tilted_inclusion_pg'):
+        if probs is None or actions is None:
+            raise ValueError(f'{key} requires probs and actions')
+        return shifted_inclusion_pg_weights(
+            probs, rewards, actions, proposal_probs=proposal_probs, shift=shift,
+            distribution=distribution, scale_by_group_size=True,
+        )
     if key == 'inclusion_pg':
         if probs is None or actions is None:
             raise ValueError('inclusion_pg requires probs and actions')

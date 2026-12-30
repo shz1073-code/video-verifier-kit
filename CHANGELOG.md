@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 (2026-12-30)
+
+- Added Shifted-Inclusion-PG and Tilted-Inclusion-PG for deterministic, graded rewards and known sampling proposals.
+- Added exact gradient MSE, logit and parameter optimal shifts, and ordered-tuple audits of same-group bias.
+- Preserved small survival probabilities for sharply peaked proposals. Unrepresentable risks raise a numerical error.
+- Added the generalized inclusion tests to the NumPy-only CI job.
+
 ## 0.5.0 (2026-12-29)
 - **Rao-Blackwellized `Inclusion-PG` & `Online-EB-CovShrink-SN` (`video_verifier_kit.inclusion_pg`)**:
   - Added numerically stable (`log1p`/`expm1`) single & pairwise inclusion probabilities, strictly unbiased `inclusion_pg_weights`, exact analytical `exact_inclusion_pg_mse`, exhaustive $K^G$ `exhaustive_inclusion_audit`, cross-fitted LOPO/prequential `online_eb_covshrink_sn`, and explicit failure-boundary audits (`stochastic_reward_boundary_audit`, `tiny_prob_regime_audit`).

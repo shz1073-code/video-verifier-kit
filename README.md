@@ -8,13 +8,41 @@
 
 `video-verifier-kit` (`vvkit`) is a pure-NumPy verifier calibration, unbiased policy-gradient variance-reduction, and streaming doubly-robust auditing toolkit — with an optional `[video]` extra (`opencv-python-headless`) for CPU-first 3-tier video verification.
 
+## Shifted and tilted Inclusion-PG · v0.6.0
+
+![Exact gradient MSE by estimator and proposal temperature](assets/v9_generalized_inclusion_pg.png)
+
+On 192 Qwen3.5-4B development clips, we used the frozen 2.98M-parameter LoRA score
+Gram to calculate mean squared gradient error (MSE) exactly. Lower is better.
+All rows use groups of 16. Only the last row samples off-policy.
+
+| Estimator | V8 weighted sparse | Binary sparse | Dense graded |
+|---|---:|---:|---:|
+| RLOO | 2.7243 | 5.3952 | 4.8724 |
+| SN-RLOO | 2.8712 | 4.1548 | 3.6271 |
+| OracleGamma-SN | 2.2279 | 1.6757 | 1.5565 |
+| Inclusion-PG, no shift | 1.1271 | 0.6789 | 1.7720 |
+| Shifted-Inclusion-PG, logit optimum | **0.8802** | **0.5248** | **0.4808** |
+| Shifted-Inclusion-PG, parameter oracle | 0.8485 | 0.5110 | 0.4453 |
+| Tilted-Inclusion-PG, logit shift, τ = 2 | 0.2769 | 0.1985 | 0.1917 |
+
+The logit shift cut weighted sparse MSE **60.5% vs OracleGamma-SN** and dense MSE
+**90.1% vs RLOO**. It needs all action rewards but no pilot groups or parameter Gram.
+The graded rewards use the ordinal proxy `max(0, 1 − |action − label| / 4)` on anonymous
+classes. These are gradient errors, with no claim of clinical validity or training gains.
+
+The logit shift lost to zero on 34 of 192 binary states. On flat states (maximum
+probability below 0.4), dense MSE rose from 0.344 at τ = 1.5 to 0.399 at τ = 3.
+A shift fitted on the same group can introduce bias. See the
+[derivation and NumPy example](docs/GENERALIZED_INCLUSION_PG.md).
+
 <p align="center">
   <img src="assets/v8_inclusion_pg_dominance.png" alt="Rao-Blackwellized Inclusion-PG Exact Score-Gram Dominance and Online GPU RLVR" width="100%">
 </p>
 
 ## Verified RTX 4090 Empirical Results (`v0.5.0`, [full report](docs/V8_INCLUSION_PG.md))
 
-On sparse deterministic verifier rewards (exact $6^4 = 1,296$ enumeration parity `< 5e-16` bias, `< 2.3e-13` MSE error), zero-pilot **`Inclusion-PG`** weakly dominates every unbiased zero-on-miss baseline — including infeasible state-oracle `OracleGamma-SN` — on real 2.98M-parameter `Qwen3.5-4B` Rank-8 LoRA and real H1 heads:
+On single-positive deterministic verifier rewards (exact $6^4 = 1,296$ enumeration parity `< 5e-16` bias, `< 2.3e-13` MSE error), zero-pilot **`Inclusion-PG`** weakly dominates every unbiased zero-on-miss baseline — including infeasible state-oracle `OracleGamma-SN` — on real 2.98M-parameter `Qwen3.5-4B` Rank-8 LoRA and real H1 heads:
 
 | Benchmark | $G$ | RLOO | SN-RLOO | Gini-CovShrink-SN (pilot) | OracleGamma-SN (infeasible) | **Inclusion-PG (zero-pilot)** | vs. Oracle |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -24,7 +52,7 @@ On sparse deterministic verifier rewards (exact $6^4 = 1,296$ enumeration parity
 - **Controlled online GPU RLVR (`G=4`)**: on H1 (5 seeds, 25 epochs), `Inclusion-PG` achieves `0.4856 ± 0.0056` dev Macro-F1 (**2.3x lower cross-seed SD** than `Gini-CovShrink-SN` `0.4841 ± 0.0130`, `cos = 0.9807`); on 2.98M `Qwen3.5-4B` LoRA (single seed 42, 60 updates, exact V7-2C schedule), it reaches `0.3206` dev Macro-F1 (`+5.44 pp` vs. SFT, rig 95% CI `[+2.68, +7.40 pp]`; vs. pilot-based `Gini-CovShrink-SN` `0.3395`, `Global-CovShrink-SN` `0.2571` with higher train objective `0.1837` / tighter `max_kl 0.2387`, `SN-RLOO` `0.2973`, `RLOO` `0.2733`), with highest step-1 probe cosine `0.8352` and 4-checkpoint mean probe cosine `0.6903` (single-seed trajectory variance applies) — using **zero offline pilot**.
 - **Honest negative boundary (`Online-EB-CovShrink-SN`, `B=16`, seed 42)**: small-batch leave-prompt-out (`10.93` LoRA / `30.47` H1 seed-42 at `G=4`) and prequential (`10.45` / `25.82`) empirical-Bayes shrinkage suffer estimation variance and lose to fixed `Gini-CovShrink-SN` (`9.76` LoRA seed-42 / `23.38` H1 5-seed mean) and `Inclusion-PG` (`8.40` / `18.19`).
 
-## What's Inside (`v0.5.0`)
+## Additional modules
 
 1. **Rao-Blackwellized `Inclusion-PG` & `Online-EB-CovShrink-SN` (`video_verifier_kit.inclusion_pg`)**: strictly unbiased detached weights for sparse deterministic RLVR rewards (`1[N_a > 0] * (p_a / q_a) * R_a` using cancellation-free `log1p`/`expm1`), exact analytical full-parameter MSE matching exhaustive $6^4 = 1,296$ enumeration to `<1e-12`, cross-fitted LOPO/prequential `Online-EB-CovShrink-SN`, and explicit honest failure-boundary audits (`stochastic_reward_boundary_audit`, `tiny_prob_regime_audit`).
 2. **Unified Policy-Gradient Dispatcher & Exact Oracles (`video_verifier_kit.pg_estimators`)**: `compute_advantages(method, ...)` across `reinforce`, `grpo`, `dr_grpo`, `rloo`, `naive_gate_decomp`, `sn_rloo` (peak-split numerically stable `score_norm_sq`), and `inclusion_pg`, plus exact $K^G$ enumeration via `exact_discrete_pg_audit()`.
@@ -56,6 +84,10 @@ vvkit audit-video path/to/generated.mp4 --max-frames 16
 ## Python API Examples
 
 ### Unbiased `Inclusion-PG`, `SN-RLOO`, and Exhaustive Enumeration
+
+For graded rewards and off-policy sampling, see
+[Shifted and tilted Inclusion-PG](docs/GENERALIZED_INCLUSION_PG.md) for the optimal shift,
+the same-group bias counterexample, and a NumPy example.
 
 ```python
 import numpy as np
